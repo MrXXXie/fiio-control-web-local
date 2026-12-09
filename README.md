@@ -1,103 +1,106 @@
 # FIIO Control Web 本地桌面版
 
-把飞傲官方网页版 **FIIO CONTROL WEB**（https://fiiocontrol.fiio.com/welcome）封装成可在 Windows 本地直接运行的桌面程序，内置官方前端资源镜像，保留 WebHID / Web Serial 设备控制能力。
+将飞傲官方网页版 **FIIO CONTROL WEB** 封装为 Windows 本地桌面应用，镜像官方前端资源，保留 WebHID / Web Serial 设备控制能力，便于离线启动和本地使用。
 
-> 非官方本地封装。FIIO、FIIO CONTROL WEB 及页面素材版权归飞傲（FiiO）所有；本项目仅用于个人本地使用，请勿用于商业分发。
+> 本项目为非官方本地封装，与飞傲（FiiO）官方无隶属关系。FIIO、FIIO CONTROL WEB 及页面素材版权归飞傲所有；本项目仅用于个人学习与本地使用，请勿用于商业分发。
 
-- 版本：**1.0.2**
-- 发布者：**FIIO Control Web Local**
-- 联系邮箱：**noreply@localhost**
-- 适用：Windows 10/11 x64
-- 已实测设备：**FIIO K17**（USB 串口，COM5）
+## 功能
 
-## 一、安装
+- 本地镜像官方页面，断网可用；
+- WebHID 支持 FIIO USB 设备，Web Serial 支持 K17 / K15 / K19 等串口机型；
+- 自动选择唯一串口，完成授权后进入设备控制界面；
+- 安装向导支持自定义安装位置；
+- 保留官方在线页面切换、窗口状态和本地日志。
 
-安装包位于：
+## 系统要求
 
-- 项目内：`产出\安装包\FIIO-Control-Web-1.0.2-setup.exe`
-- 等价目录：`C:\FIIO-Control-Web-1.0.2\FIIO-Control-Web-1.0.2-setup.exe`
+- Windows 10 / 11 x64
+- 约 300 MB 可用磁盘空间
+- 可用的 USB 数据线（仅充电线可能无法识别设备）
+- 无需管理员权限即可安装到当前用户目录
 
-双击 `FIIO-Control-Web-1.0.2-setup.exe`：
+## 获取与安装
 
-1. 选择安装位置（默认 `%LOCALAPPDATA%\Programs\FIIO Control Web`，无需管理员权限）。
-2. 安装完成后会自动创建桌面和开始菜单快捷方式。
-3. 安装包已使用 `FIIO Control Web Local` 自签名证书签名；在本机已信任该证书，文件属性里发布者为 `FIIO Control Web Local`。
+安装包发布在仓库 **Releases** 页面，当前稳定版本为 **v1.0.2**：
 
-如果 Windows SmartScreen 提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”。其他电脑首次运行如显示“未知发布者”，是因为自签名证书尚未导入信任，可参考文末“信任发布者”。
+- `FIIO-Control-Web-1.0.2-setup.exe`：安装版，支持自定义安装目录
+- `FIIO-Control-Web-1.0.2-portable.exe`：便携版
+- `FIIO-Control-Web-1.0.2-SHA256.txt`：SHA-256 校验值
 
-## 二、使用
+安装步骤：
 
-1. 用 USB 数据线把 FIIO 设备连接到电脑。
+1. 下载 `FIIO-Control-Web-1.0.2-setup.exe`。
+2. 选择“仅为我安装”或“为使用这台电脑的任何人安装”。
+3. 在“选定安装位置”页点“浏览…”选择目录，或使用默认目录。
+4. 完成安装后从桌面或开始菜单启动 **FIIO Control Web**。
+
+> 如果 Windows SmartScreen 提示未知发布者，请先确认安装包来自本仓库 Releases，并核对 SHA-256；确认无误后再选择“更多信息 → 仍要运行”。
+
+## 使用方式
+
+1. 使用 USB 数据线将 FIIO 设备连接到电脑。
 2. 打开 **FIIO Control Web**。
-3. 在页面点“连接设备”，选择 USB 或串口端口；程序会自动授权 WebHID / Web Serial 权限。
-4. K17/K15/K19 等串口机型请选择对应的 `USB Single Serial (COMx)`，程序会自动选中唯一端口。
+3. 在欢迎页点“连接设备”：
+   - USB 音频设备选择“USB”；
+   - K17 / K15 / K19 等串口机型选择“串行端口”。
+4. 程序会自动选中唯一串口（例如 `USB Single Serial (COM5)`），完成授权后进入设备页面。
 
-程序默认使用本地镜像（离线可用）；菜单“模式”可切换“本地页面 / 官方在线页面”。
+程序默认使用本地镜像；菜单“模式”可以切换“本地页面 / 官方在线页面”。
 
 ### 数据目录
 
-`%APPDATA%\FIIO Control Web`
+```text
+%APPDATA%\FIIO Control Web
+```
 
-包含配置、日志、窗口位置和 Chromium 缓存。卸载程序不会删除该目录；需要彻底清理时手动删除即可。
+包含配置、日志、窗口位置和 Chromium 缓存。卸载程序默认不删除该目录；需要彻底清理时手动删除。
 
 ### 卸载
 
 设置 → 应用 → 已安装的应用 → **FIIO Control Web** → 卸载；或运行安装目录下的 `Uninstall FIIO Control Web.exe`。
 
-## 三、本次修复的关键问题
+## 兼容设备
 
-### 串口“连接失败”
+- 已实测：**FIIO K17**（CH343 USB 串口，VID `0x1A86`，PID `0x55D3`）。
+- USB / 串口机型以官方页面“连接方式”列表为准。
+- 不同固件版本的页面行为可能不同；如设备无法识别，请先确认官方网页版能否正常连接。
 
-页面能弹出端口选择、但 `SerialPort.open()` 报 `NetworkError`。原因是主进程的 `setDevicePermissionHandler` 对串口一律返回 `false`，Chromium 因此拒绝打开已选择的端口。
-
-修复方式（`app/device-access.js`）：
-
-- 用户通过 `select-serial-port` 选中端口后，开启 **10 秒**的串口授权窗口；
-- 仅在该窗口内允许 `serial` 权限，避免 `navigator.serial.getPorts()` 暴露全部 COM 口、导致页面误自动连接；
-- K17 实测 9600 / 57600 波特率均可打开并进入设备界面。
-
-### K17 识别
-
-设备 VID `0x1A86` / PID `0x55D3`（CH343 USB 串口）。安装版实测可进入 K17 的均衡器、配置、设备维护页面。
-
-## 四、开发与构建
+## 本地开发与构建
 
 ```powershell
 npm install
-npm start                 # 开发运行（需清空 ELECTRON_RUN_AS_NODE）
-npm run smoke             # 页面/预览自检
-npm run dist:nsis         # 生成安装包（输出到 dist）
-npm run dist:portable     # 生成便携版
+npm start          # 开发运行
+npm run mirror      # 重新镜像官方站点
+npm run smoke       # 页面与设备 API 自检
+npm run dist:nsis   # 生成安装包
+npm run dist:portable
 ```
+
+构建时如终端继承了 `ELECTRON_RUN_AS_NODE=1`，请先清除该环境变量。
 
 说明：
 
-- 构建时如终端继承了 `ELECTRON_RUN_AS_NODE=1`，Electron 会以 Node 模式启动并报错；请先 `set ELECTRON_RUN_AS_NODE=`。
-- 安装包构建输出目录不要放在中文路径下（NSIS 的 makensis 在中文输出路径下会失败）；本项目采用“先输出到 `C:\Temp\fiio-dist`，再复制到 `产出`”的方式。
-- 便携版 NSIS stub 在部分超长中文路径下会报 `NSIS Error: Error writing temporary file`，优先使用安装版。
+- NSIS 在中文输出路径下可能失败；如遇 `makensis` 错误，请把 `directories.output` 改到纯 ASCII 路径。
+- 便携版在部分超长中文路径下可能触发 NSIS 临时文件错误，推荐使用安装版。
+- 安装包体积较大，仓库不直接存放二进制；请通过 Releases 获取。
 
-目录：
+## 安全说明
 
-```
-app/            Electron 主进程、预加载、本地 HTTP/API 代理、设备权限
-site/           官方前端镜像（离线资源）
-tools/          镜像、冒烟、CDP 调试脚本
-build/          图标
-产出/           安装包、便携版、校验值、使用说明
-_check/         验证截图与日志（开发用，不随包分发）
-```
+- 渲染进程启用 `contextIsolation`、`sandbox`，关闭 `nodeIntegration`；
+- 本地服务仅绑定 `127.0.0.1`，校验 Host / Origin，限制代理路径并拒绝路径穿越；
+- 页面资源全部来自本地镜像，未启用 Electron `remote` 模块；
+- WebHID 仅自动授权 FIIO 厂商 ID；串口只在用户选择后短时授权。
 
-## 五、信任发布者（可选，仅首次需要）
+## 已知限制
 
-安装包使用自签名代码签名证书。若在其他电脑上希望文件属性显示 `FIIO Control Web Local` 而不是“未知发布者”，可导入随包的 `FIIO-Control-Web-Local.cer`：
+- 本地构建在部分电脑上可能触发 SmartScreen；请只从本仓库 Releases 下载并核对 SHA-256。
+- 官方页面依赖的设备协议可能随固件更新变化；本项目不修改固件。
+- 便携版对路径长度较敏感，推荐使用安装版。
 
-```powershell
-Import-Certificate -FilePath .\FIIO-Control-Web-Local.cer -CertStoreLocation Cert:\CurrentUser\TrustedPublisher
-Import-Certificate -FilePath .\FIIO-Control-Web-Local.cer -CertStoreLocation Cert:\CurrentUser\Root
-```
+## 免责声明
 
-> 自签名根证书会让该证书签发的程序被本机信任，请只导入你信任的证书。卸载信任：在 `certmgr.msc` 的“受信任的根证书颁发机构 / 受信任的发布者”中删除 `FIIO Control Web Local`。
+本项目为个人学习与本地使用而制作，与飞傲（FiiO）官方无关。使用本程序造成的设备设置变化、数据丢失或硬件风险由使用者自行承担。请勿将本项目用于商业分发或冒充官方软件。
 
-## 六、免责声明
+## 许可证
 
-本项目为个人学习与本地使用而制作，与飞傲（FiiO）官方无关；不修改设备固件、不上传用户数据。使用本程序造成的设备设置变化或风险由使用者自行承担。
+MIT License。第三方页面资源、商标和素材版权归其各自权利人所有。
