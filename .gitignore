@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist2/
+_check/
+__pycache__/
+*.log
+*.pfx
+产出/*.exe
+
+产出/安装包/

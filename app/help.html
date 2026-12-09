@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>使用说明 - FIIO Control Web</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: #141821;
+    --panel-2: #1b2130;
+    --text: #e8ecf4;
+    --muted: #99a3b8;
+    --line: #2a3242;
+    --accent: #4da3ff;
+    --accent-2: #7ad0b0;
+    --warn: #ffc857;
+    --danger: #ff7a7a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(1200px 600px at 20% -10%, #17233a 0%, var(--bg) 55%) fixed;
+    color: var(--text);
+    font: 14px/1.75 "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 36px 40px 64px; }
+  header { display: flex; align-items: flex-start; gap: 18px; margin-bottom: 26px; }
+  .logo {
+    width: 54px; height: 54px; flex: 0 0 auto; border-radius: 14px;
+    background: linear-gradient(145deg, #1f6fd0, #0d3b7a);
+    display: grid; place-items: center; font-weight: 800; font-size: 18px;
+    letter-spacing: .5px; color: #fff; box-shadow: 0 10px 30px rgba(38, 112, 210, .35);
+  }
+  h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid #3a4a63; color: var(--accent-2); font-size: 12px; vertical-align: 2px;
+  }
+  .notice {
+    border: 1px solid #4a3a18; background: linear-gradient(180deg, #2a2110, #1d180d);
+    color: #f4d58a; border-radius: 12px; padding: 12px 16px; margin: 0 0 24px;
+    font-size: 13px;
+  }
+  nav {
+    display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 28px;
+    padding-bottom: 18px; border-bottom: 1px solid var(--line);
+  }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: 13px;
+    padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(255,255,255,.02);
+  }
+  nav a:hover { color: var(--text); border-color: #3c4c66; }
+  section { margin: 0 0 30px; }
+  h2 {
+    font-size: 17px; margin: 0 0 12px; padding-left: 10px;
+    border-left: 3px solid var(--accent); line-height: 1.2;
+  }
+  h3 { font-size: 14px; margin: 18px 0 8px; color: #cfd8e8; }
+  p { margin: 8px 0; }
+  ol, ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 5px 0; }
+  code {
+    font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px;
+    background: #0e1420; border: 1px solid var(--line); border-radius: 5px;
+    padding: 1px 5px; color: #cfe3ff;
+  }
+  .card {
+    background: linear-gradient(180deg, var(--panel), #10141c);
+    border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px;
+  }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .wrap { padding: 24px 20px 48px; } }
+  .kv { display: flex; gap: 10px; padding: 4px 0; border-bottom: 1px dashed rgba(255,255,255,.05); }
+  .kv:last-child { border-bottom: 0; }
+  .kv b { flex: 0 0 92px; color: var(--muted); font-weight: 600; }
+  .tag { color: var(--accent-2); }
+  .warn { color: var(--warn); }
+  .danger { color: var(--danger); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 18px; }
+  .steps { counter-reset: step; list-style: none; padding-left: 0; }
+  .steps li { position: relative; padding-left: 38px; margin: 12px 0; }
+  .steps li::before {
+    counter-increment: step; content: counter(step);
+    position: absolute; left: 0; top: 2px; width: 24px; height: 24px;
+    border-radius: 50%; display: grid; place-items: center;
+    background: #18304f; border: 1px solid #2f5d94; color: #9cc9ff;
+    font-size: 12px; font-weight: 700;
+  }
+  details { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 8px 0; background: rgba(255,255,255,.015); }
+  summary { cursor: pointer; color: #cfd8e8; }
+  details p, details ul { color: var(--muted); }
+  kbd {
+    font: 12px Consolas, monospace; background: #0e1420; border: 1px solid var(--line);
+    border-bottom-width: 2px; border-radius: 4px; padding: 0 5px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">FIIO</div>
+    <div>
+      <h1>FIIO Control Web 本地版 <span class="badge">非官方封装</span></h1>
+      <div class="sub">双击启动的本地桌面客户端 · 自动处理 WebHID / Web Serial 设备授权 · 支持离线界面</div>
+    </div>
+  </header>
+
+  <div class="notice">
+    本程序是飞傲官方网页版 <a href="https://fiiocontrol.fiio.com/welcome" target="_blank" rel="noreferrer">fiiocontrol.fiio.com</a> 的本地封装，
+    <b>不是飞傲官方软件</b>。界面、设备协议与云服务均来自官方；本程序不修改、不破解、不绕过任何账号或设备校验逻辑。
+    设备调节有风险，请自行确认参数并在需要时备份配置。
+  </div>
+
+  <nav>
+    <a href="#start">快速开始</a>
+    <a href="#modes">本地 / 在线模式</a>
+    <a href="#devices">连接设备</a>
+    <a href="#features">功能范围</a>
+    <a href="#trouble">常见问题</a>
+    <a href="#data">数据与隐私</a>
+    <a href="#about">关于</a>
+  </nav>
+
+  <section id="start">
+    <h2>快速开始</h2>
+    <ol class="steps">
+      <li><b>连接设备。</b>用 <b>USB 数据线</b>（不是只能充电的线）把 FiiO 设备接到电脑，建议直插主板后置 USB 口，不要经过无供电 Hub。</li>
+      <li><b>启动程序。</b>双击 <code>FIIO-Control-Web-1.0.0-portable.exe</code>，等待页面加载完成。首次启动会显示本说明入口。</li>
+      <li><b>连接设备。</b>在页面中选择对应的设备/连接入口，点击“连接设备”。</li>
+      <li><b>选择设备。</b>如果检测到多个 HID 设备，程序会弹出原生选择框；只有一个匹配设备时会自动选择，并记住上次选择。</li>
+      <li><b>开始调节。</b>EQ / PEQ、滤波器、增益、声道平衡、游戏音效等参数以页面实际提供的功能为准。</li>
+    </ol>
+    <div class="card" style="margin-top:12px">
+      <div class="kv"><b>快捷键</b><span><kbd>F1</kbd> 使用说明 · <kbd>Ctrl</kbd>+<kbd>R</kbd> 重新加载 · <kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>-</kbd> 缩放 · <kbd>F11</kbd> 全屏</span></div>
+      <div class="kv"><b>菜单</b><span>顶部菜单可切换“本地页面 / 官方在线页面”，也可打开数据目录、日志目录、清空缓存。</span></div>
+    </div>
+  </section>
+
+  <section id="modes">
+    <h2>本地模式与在线模式</h2>
+    <div class="grid">
+      <div class="card">
+        <h3 style="margin-top:0">本地页面（推荐）</h3>
+        <p>从安装包内置的官方静态资源启动，断网也能打开界面、连接设备、做本地调节。</p>
+        <p class="tag">登录、云 PEQ 分享、固件信息等需要联网的接口，会通过本地反向代理访问官方服务器。</p>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">官方在线页面</h3>
+        <p>直接加载 <code>https://fiiocontrol.fiio.com/welcome</code>，功能与浏览器访问完全一致。</p>
+        <p class="tag">需要网络；官方更新页面后无需更新本程序即可使用新界面。</p>
+      </div>
+    </div>
+    <p style="margin-top:12px">两种模式共用同一套设备权限逻辑。切换入口在顶部菜单 <b>模式</b>。如果本地模式启动异常，程序会自动提示并可一键切到在线模式。</p>
+  </section>
+
+  <section id="devices">
+    <h2>连接设备</h2>
+    <p>官方 Web 版通过浏览器的 <b>WebHID</b> 和 <b>Web Serial</b> 与设备通信；Chromium 内核本身支持这两个 API，但普通浏览器需要每次手动授权。本程序在 Electron 主进程中做了三件事：</p>
+    <ul>
+      <li>放行本地页面与飞傲官方站点的 HID / 串口权限；</li>
+      <li>自动选择唯一匹配的设备；多个设备时弹出系统原生选择框；</li>
+      <li>记住上次连接的设备，下次启动优先自动选择。</li>
+    </ul>
+
+    <h3>支持的连接方式</h3>
+    <ul>
+      <li><b>USB</b>：USB DAC、小尾巴、蓝牙接收器/发射器等通过 USB 连接设备。</li>
+      <li><b>耳机</b>：支持 USB 连接的产品（以官方兼容性列表为准）。</li>
+      <li><b>串行端口</b>：部分设备通过 USB CDC / 串口协议通信，程序会自动列出可用端口。</li>
+    </ul>
+    <p>完整设备支持范围请查看官方列表：
+      <a href="https://fiiocontrol.fiio.com/other/compat" target="_blank" rel="noreferrer">FiiO Control Web 兼容性列表</a>。
+    </p>
+
+    <h3>选择设备时看不到你的设备？</h3>
+    <ul>
+      <li>确认使用的是<b>数据线</b>，并且设备处于“USB DAC / 连接电脑”模式，而不是仅充电或蓝牙模式。</li>
+      <li>换一个 USB 口，优先主板后置接口；避免无源 Hub、延长线。</li>
+      <li>关闭可能独占 HID 的其他软件（官方 FiiO Control 桌面版、部分音频/游戏驱动工具）。</li>
+      <li>重新插拔设备后再点一次“连接设备”；必要时在菜单中选择“重新加载页面”。</li>
+      <li>部分设备需要较新的固件才能被 Web 版识别，请先用官方工具升级固件。</li>
+    </ul>
+  </section>
+
+  <section id="features">
+    <h2>功能范围</h2>
+    <div class="card">
+      <p style="margin-top:0">页面功能由飞傲官方前端决定，常见包括：</p>
+      <ul>
+        <li>音量、增益、声道平衡、滤波器等工作模式设置；</li>
+        <li>图形 EQ / PEQ：频点、增益、Q 值编辑，预设导入导出；</li>
+        <li>设备信息、固件版本查看与（在官方支持时）固件升级；</li>
+        <li>游戏音效、麦克风/通话相关设置（取决于具体设备）；</li>
+        <li>账号登录后的云 PEQ 保存、分享、官方预设库。</li>
+      </ul>
+      <p class="warn" style="margin-bottom:0">具体可用项以你连接设备后的页面为准；不同型号、不同固件差异很大。</p>
+    </div>
+  </section>
+
+  <section id="trouble">
+    <h2>常见问题</h2>
+
+    <details open>
+      <summary>页面空白 / 一直转圈 / 提示加载失败</summary>
+      <ul>
+        <li>先按 <kbd>Ctrl</kbd>+<kbd>R</kbd> 重新加载；仍不行就退出重开。</li>
+        <li>本地模式失败时，用菜单 <b>模式 → 官方在线页面</b> 验证是否是网络问题。</li>
+        <li>安装目录可能被杀毒软件隔离了部分文件；检查隔离区并恢复，或重新解压/安装。</li>
+        <li>菜单 <b>文件 → 打开日志目录</b>，查看 <code>main.log</code> 中的错误信息。</li>
+      </ul>
+    </details>
+
+    <details>
+      <summary>网页能打开，但点“连接设备”没反应</summary>
+      <ul>
+        <li>确认设备已用数据线连接，并在系统的“设备管理器”中能看到。</li>
+        <li>先关闭官方 FiiO Control 桌面版等可能占用 HID 的程序。</li>
+        <li>重新插拔设备，刷新页面，再试一次。</li>
+        <li>如果弹出过系统选择框但你点了取消，需要重新点击“连接设备”。</li>
+      </ul>
+    </details>
+
+    <details>
+      <summary>登录失败 / 云 PEQ 打不开</summary>
+      <ul>
+        <li>这些功能需要联网，并依赖官方账号系统；请检查网络、代理或防火墙。</li>
+        <li>本地模式下接口通过本程序反向代理；若代理被公司网络拦截，可切到在线模式再试。</li>
+        <li>官方服务维护或接口变更也会导致失败，可稍后再试或关注飞傲官方公告。</li>
+      </ul>
+    </details>
+
+    <details>
+      <summary>固件升级需要注意什么</summary>
+      <ul>
+        <li>升级期间不要拔线、不要关机、不要休眠；建议使用稳定 USB 口。</li>
+        <li>确保网络稳定，升级前确认设备电量（如适用）。</li>
+        <li>升级有风险；如非必要，不建议跨大版本频繁升级。</li>
+      </ul>
+    </details>
+
+    <details>
+      <summary>Windows SmartScreen 提示“未知发布者”</summary>
+      <p>本程序是本地构建、未购买代码签名证书，因此 Windows 会提示未知发布者。请只从你信任的来源获取安装包；如果校验过 SHA-256，可选择“更多信息 → 仍要运行”。</p>
+    </details>
+
+    <details>
+      <summary>能否在 macOS / Linux 上运行</summary>
+      <p>当前构建目标为 Windows x64。源码基于 Electron，理论可自行在 macOS/Linux 构建；但 WebHID/串口权限、菜单与图标需要分别适配。</p>
+    </details>
+  </section>
+
+  <section id="data">
+    <h2>数据与隐私</h2>
+    <div class="card">
+      <div class="kv"><b>配置</b><span><code>%APPDATA%\FiiO Control Web\config.json</code>（窗口位置、模式、上次设备、缩放）</span></div>
+      <div class="kv"><b>日志</b><span><code>%APPDATA%\FiiO Control Web\logs\main.log</code>（不含密码；仅启动、设备选择、错误摘要）</span></div>
+      <div class="kv"><b>页面数据</b><span>Cookie、localStorage、IndexedDB 位于同一用户数据目录；菜单可一键清空。</span></div>
+      <div class="kv"><b>网络</b><span>本地模式仅访问官方域名（登录、云 PEQ、固件接口）和本机回环地址；不向第三方发送遥测。</span></div>
+      <div class="kv"><b>设备</b><span>HID / 串口数据只在页面与设备之间传输；本程序不记录音频内容或设备参数。</span></div>
+    </div>
+    <p style="margin-bottom:0">清空缓存会退出登录，但不会删除你的 FiiO 账号或云端数据。云 PEQ 等数据以飞傲服务器为准，建议重要预设同时导出到本地备份。</p>
+  </section>
+
+  <section id="about">
+    <h2>关于本程序</h2>
+    <p>版本：<code id="appVersion">1.0.0</code> · 运行环境：<code id="appRuntime">Electron</code></p>
+    <p>本程序是社区性质的本地封装，与飞傲（FiiO）没有隶属或授权关系。FIIO、FiiO Control 及相关标识、界面、固件与云服务版权归飞傲所有。</p>
+    <p>请遵守飞傲官网服务条款与当地法律；使用本工具修改设备参数、升级固件造成的风险由使用者自行承担。</p>
+    <p>官方入口：
+      <a href="https://fiiocontrol.fiio.com/welcome" target="_blank" rel="noreferrer">FiiO Control Web</a> ·
+      <a href="https://www.fiio.com" target="_blank" rel="noreferrer">飞傲官网</a>
+    </p>
+  </section>
+
+  <footer>
+    使用说明适用于 FIIO Control Web 本地版 1.0.0。若页面功能与本文不一致，以飞傲官方页面为准。
+  </footer>
+</div>
+<script>
+  (function () {
+    if (window.fiioLocal && window.fiioLocal.getInfo) {
+      window.fiioLocal.getInfo().then(function (info) {
+        var v = document.getElementById('appVersion');
+        var r = document.getElementById('appRuntime');
+        if (v) v.textContent = info.version || '1.0.0';
+        if (r) r.textContent = 'Electron ' + (info.electron || '') + ' / Chromium ' + (info.chrome || '');
+      }).catch(function () {});
+    }
+  })();
+</script>
+</body>
+</html>
