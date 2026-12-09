@@ -29,6 +29,7 @@ const { setupDeviceAccess } = require('./device-access');
 const { buildMenu } = require('./menu');
 const { runSmoke } = require('./smoke');
 
+const ENHANCE_SCRIPT = path.join(__dirname, 'enhance.js');
 const SMOKE = process.argv.includes('--smoke-test');
 const SERIAL_DEBUG = process.env.FIIO_SERIAL_DEBUG === '1';
 const APP_TITLE = 'FIIO Control Web';
@@ -468,6 +469,16 @@ function installSerialDebug(contents) {
   contents.executeJavaScript(patch, true).catch((error) => log(`串口调试补丁注入失败: ${error.message}`));
 }
 
+function installEnhance(contents) {
+  try {
+    if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(contents.getURL())) return;
+    const code = fs.readFileSync(ENHANCE_SCRIPT, 'utf8');
+    contents.executeJavaScript(code, true).catch((error) => log(`本地增强注入失败: ${error.message}`));
+  } catch (error) {
+    log(`读取本地增强脚本失败: ${error.message}`);
+  }
+}
+
 function createWindow() {
   const bounds = resolveBounds();
   const saved = config.get('windowBounds') || {};
@@ -510,6 +521,7 @@ function createWindow() {
       // setVisualZoomLevelLimits 返回 Promise；首帧可能尚未创建，忽略即可。
       Promise.resolve(contents.setVisualZoomLevelLimits(1, 1)).catch(() => {});
       if (SERIAL_DEBUG) installSerialDebug(contents);
+      installEnhance(contents);
       lastLoadErrorAt = 0;
     }
   });

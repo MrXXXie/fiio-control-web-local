@@ -1,7 +1,7 @@
 {
   "name": "fiio-control-web-local",
   "productName": "FiiO Control Web",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "FiiO Control Web 本地桌面版（非官方本地封装，便于离线启动与设备权限自动授权）",
   "main": "app/main.js",
   "author": {
