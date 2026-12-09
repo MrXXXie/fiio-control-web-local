@@ -26,6 +26,7 @@ const { Config } = require('./config');
 const logger = require('./logger');
 const { startServer, OFFICIAL_ORIGIN } = require('./server');
 const { setupDeviceAccess } = require('./device-access');
+const { LinkClient } = require('./link-client');
 const { buildMenu } = require('./menu');
 const { runSmoke } = require('./smoke');
 
@@ -62,6 +63,7 @@ let helpWindow = null;
 let localServer = null;
 let config = null;
 let log = logger.log;
+const linkClient = new LinkClient({ log });
 let appInfo = {};
 let boundsTimer = null;
 let switching = false;
@@ -599,8 +601,53 @@ function setupSessionLogging() {
   });
 }
 
+function isPrivateLanIPv4(value) {
+  const parts = String(value || '').trim().split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((part) => Number(part));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  if (nums[0] === 10) return true;
+  if (nums[0] === 192 && nums[1] === 168) return true;
+  if (nums[0] === 172 && nums[1] >= 16 && nums[1] <= 31) return true;
+  return false;
+}
+
 function installIpcHandlers() {
   const { ipcMain } = require('electron');
+
+  ipcMain.handle('link:connect', async (_event, host) => {
+    const ip = String(host || '').trim();
+    if (!isPrivateLanIPv4(ip)) return { ok: false, error: '请输入局域网 IP（例如 192.168.31.223）' };
+    try {
+      const status = await linkClient.connect(ip);
+      config.set('wifiHost', ip);
+      return { ok: true, status };
+    } catch (err) {
+      log(`FIIO Link 连接失败 ${ip}: ${err.message}`);
+      return { ok: false, error: err.message || '连接失败' };
+    }
+  });
+
+  ipcMain.handle('link:status', () => ({ ok: true, status: linkClient.snapshot() }));
+
+  ipcMain.handle('link:disconnect', async () => {
+    await linkClient.disconnect();
+    return { ok: true, status: linkClient.snapshot() };
+  });
+
+  ipcMain.handle('link:set-volume', async (_event, value) => {
+    const host = config.get('wifiHost') || '';
+    try {
+      // K17 在每次音量命令后可能短暂关闭 12100 监听；setVolume 内部会重连并重试，
+      // 避免界面状态显示已连接、实际 socket 已被设备关闭时无法应用音量。
+      if (!host) return { ok: false, error: '请先连接 K17 Wi-Fi' };
+      const status = await linkClient.setVolume(value, undefined, host);
+      return { ok: true, status };
+    } catch (err) {
+      log(`FIIO Link 音量设置失败: ${err.message}`);
+      return { ok: false, error: err.message || '音量设置失败' };
+    }
+  });
 
   ipcMain.handle('app:info', () => ({
     ...appInfo,

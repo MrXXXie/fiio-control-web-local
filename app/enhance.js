@@ -4,10 +4,10 @@
  * 本地增强层（仅注入到 127.0.0.1 本地页面）：
  *  - 隐藏“均衡器 > 官方推荐”、“配置 > 设备维护 > 设备固件在线更新”、“其它 > License”
  *  - 自定义壁纸（本地图片、透明度、模糊、localStorage 持久化）
- *  - 仿官方 App 的 K17 本地控制中心入口
+ *  - K17 本地控制中心：USB 串口状态 + Wi‑Fi 直连音量（FIIO Link TCP 12100）
  *
- * 说明：官方 Web 版目前只开放均衡器与设备设置；音量、工作模式、本地播放、
- * 多媒体服务没有公开的 Web 控制接口，界面中只做入口和说明，不伪造设备命令。
+ * 说明：USB 串口音量仍未在官方 Web 页面开放；Wi‑Fi 音量走已实测的
+ * FIIO Link `06 57` 命令，仅发送音量值，不发送未知命令。
  */
 
 (() => {
@@ -15,7 +15,7 @@
   window.__fiioLocalEnhanceInstalled = true;
 
   const STORE_KEY = 'fiio.local.enhance.v1';
-  const DEFAULTS = { wallpaper: '', opacity: 0.55, blur: 8 };
+  const DEFAULTS = { wallpaper: '', opacity: 0.55, blur: 8, wifiHost: '' };
   const PANEL_ID = 'fiio-x-center';
   const FAB_ID = 'fiio-x-fab';
   const LAYER_ID = 'fiio-x-wallpaper';
@@ -39,6 +39,7 @@
         wallpaper: validWallpaper(parsed.wallpaper) ? parsed.wallpaper : '',
         opacity: Number.isFinite(parsed.opacity) ? Math.min(0.9, Math.max(0.1, parsed.opacity)) : DEFAULTS.opacity,
         blur: Number.isFinite(parsed.blur) ? Math.min(24, Math.max(0, parsed.blur)) : DEFAULTS.blur,
+        wifiHost: /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)[0-9.]+$/.test(String(parsed.wifiHost || '')) ? String(parsed.wifiHost) : '',
       };
     } catch {
       return { ...DEFAULTS };
@@ -46,6 +47,8 @@
   }
 
   const state = readState();
+  const link = window.fiioLocal && window.fiioLocal.link;
+  let wifiStatus = { connected: false, currentVolume: null, maxVolume: null, host: '' };
   let toastTimer = 0;
   let sweepTimer = 0;
   let lastPath = location.pathname;
@@ -139,6 +142,16 @@
       #${PANEL_ID} .fx-volume-label { font-size: 13px; color: rgba(255,255,255,.86); }
       #${PANEL_ID} .fx-volume-note { font-size: 11px; color: rgba(255,255,255,.46); }
       #${PANEL_ID} .fx-volume input { width: 100%; accent-color: #d7193f; }
+      #${PANEL_ID} .fx-wifi { padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.07); margin-bottom: 16px; }
+      #${PANEL_ID} .fx-wifi-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+      #${PANEL_ID} .fx-wifi-state { font-size: 12px; color: rgba(255,255,255,.55); }
+      #${PANEL_ID} .fx-wifi-row { display: flex; gap: 8px; }
+      #${PANEL_ID} .fx-wifi-row input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.28); color: #fff; font: 12px/1.4 "Consolas", "Microsoft YaHei", sans-serif; outline: none; }
+      #${PANEL_ID} .fx-wifi-row input:focus { border-color: rgba(255,90,120,.7); }
+      #${PANEL_ID} .fx-wifi-note { margin-top: 8px; font-size: 11px; line-height: 1.5; color: rgba(255,255,255,.42); }
+      #${PANEL_ID} .fx-volume-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+      #${PANEL_ID} .fx-btn:disabled { opacity: .4; cursor: not-allowed; }
+      #${PANEL_ID} .fx-btn:disabled:hover { background: rgba(255,255,255,.07); }
       #${PANEL_ID} .fx-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0 20px; }
       #${PANEL_ID} .fx-tile { display: flex; align-items: center; gap: 12px; min-height: 78px; padding: 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.055); color: #fff; text-align: left; cursor: pointer; transition: background .18s ease, transform .18s ease; }
       #${PANEL_ID} .fx-tile:hover { background: rgba(215,25,63,.18); transform: translateY(-1px); }
@@ -243,13 +256,28 @@
             <span class="fx-status-text" id="fx-status-text">等待连接设备</span>
             <span class="fx-device" id="fx-device-name">未连接</span>
           </div>
+          <div class="fx-wifi">
+            <div class="fx-wifi-top">
+              <span class="fx-volume-label">Wi‑Fi 直连 K17</span>
+              <span class="fx-wifi-state" id="fx-wifi-state">未连接</span>
+            </div>
+            <div class="fx-wifi-row">
+              <input id="fx-wifi-ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${state.wifiHost || ''}" placeholder="K17 局域网 IP，如 192.168.31.223" aria-label="K17 局域网 IP">
+              <button class="fx-btn fx-primary" type="button" data-action="wifi-connect">连接</button>
+              <button class="fx-btn" type="button" data-action="wifi-disconnect">断开</button>
+            </div>
+            <div class="fx-wifi-note">FIIO Link · TCP 12100；手机 App 占用连接时，先断开手机再连。地址会记住，仅保存在本机。</div>
+          </div>
           <div class="fx-volume">
             <div class="fx-volume-top">
               <span class="fx-volume-label">音量</span>
-              <span class="fx-volume-note">K17 旋钮 / 官方 App</span>
+              <span class="fx-volume-note" id="fx-volume-note">连接 Wi‑Fi 后可控制</span>
             </div>
-            <input type="range" min="0" max="100" value="0" disabled aria-label="设备音量（当前不可用）">
-            <div class="fx-tile-sub">Web Serial 未公开音量命令，音量请在 K17 旋钮上调节；此处不伪造控制。</div>
+            <input id="fx-volume-range" type="range" min="0" max="70" value="0" disabled aria-label="K17 音量">
+            <div class="fx-volume-actions">
+              <button class="fx-btn fx-primary" type="button" data-action="volume-apply" disabled>应用音量</button>
+              <span class="fx-volume-note" id="fx-volume-val">--</span>
+            </div>
           </div>
           <div class="fx-grid">
             <button class="fx-tile fx-unsupported" type="button" data-action="unsupported" data-feature="工作模式">
@@ -283,8 +311,8 @@
           <div class="fx-range-row"><span>透明度</span><input id="fx-wall-opacity" type="range" min="10" max="90" value="55"><span class="fx-range-val" id="fx-wall-opacity-val">55%</span></div>
           <div class="fx-range-row"><span>模糊</span><input id="fx-wall-blur" type="range" min="0" max="24" value="8"><span class="fx-range-val" id="fx-wall-blur-val">8px</span></div>
           <div class="fx-foot">
-            本工具是飞傲官方网页版的本地封装，与飞傲官方无隶属关系。官方 Web 版未开放音量、工作模式、本地播放、多媒体服务接口，
-            这些入口只做说明，不会向设备发送未知命令。壁纸保存在本机浏览器存储，不上传。
+            本工具是飞傲官方网页版的本地封装，与飞傲官方无隶属关系。Wi‑Fi 音量使用本机实测的 FIIO Link 命令（TCP 12100），
+            只发送音量值；工作模式、本地播放、多媒体服务仍请使用官方 App。壁纸和 IP 保存在本机浏览器存储，不上传。
           </div>
         </div>
       </section>
@@ -307,6 +335,9 @@
       }
       const action = target.dataset.action;
       if (action === 'close') closeCenter();
+      if (action === 'wifi-connect') connectWifi();
+      if (action === 'wifi-disconnect') disconnectWifi();
+      if (action === 'volume-apply') applyVolume();
       if (action === 'unsupported') {
         toast((target.dataset.feature || '该功能') + '：官方 Web 版没有公开接口，请使用官方 App 或设备本体。');
       }
@@ -332,6 +363,20 @@
       state.blur = Math.min(24, Math.max(0, Number(blur.value)));
       applyWallpaper();
       saveState();
+    });
+
+    const volumeRange = $('#fx-volume-range', center);
+    volumeRange.addEventListener('input', () => {
+      const val = $('#fx-volume-val');
+      if (val) val.textContent = volumeRange.value + ' / ' + volumeRange.max;
+    });
+
+    const wifiInput = $('#fx-wifi-ip', center);
+    wifiInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        connectWifi();
+      }
     });
 
     return center;
@@ -375,6 +420,133 @@
     reader.readAsDataURL(file);
   }
 
+  function setWifiState(status) {
+    const next = status || {};
+    wifiStatus = {
+      connected: Boolean(next.connected),
+      host: String(next.host || ''),
+      currentVolume: Number.isFinite(next.currentVolume) ? next.currentVolume : null,
+      maxVolume: Number.isFinite(next.maxVolume) ? next.maxVolume : null,
+      error: String(next.error || ''),
+    };
+    if (wifiStatus.host) {
+      state.wifiHost = wifiStatus.host;
+      const input = $('#fx-wifi-ip');
+      if (input && !input.matches(':focus')) input.value = wifiStatus.host;
+    }
+
+    const stateEl = $('#fx-wifi-state');
+    if (stateEl) {
+      stateEl.textContent = wifiStatus.connected
+        ? '已连接 ' + (wifiStatus.host || 'K17')
+        : (wifiStatus.error || '未连接');
+      stateEl.style.color = wifiStatus.connected ? '#6ee7b7' : 'rgba(255,255,255,.5)';
+    }
+
+    const range = $('#fx-volume-range');
+    const apply = $('[data-action="volume-apply"]');
+    const val = $('#fx-volume-val');
+    const note = $('#fx-volume-note');
+    const max = wifiStatus.maxVolume && wifiStatus.maxVolume > 0 ? wifiStatus.maxVolume : 70;
+    if (range) {
+      range.max = String(max);
+      if (wifiStatus.currentVolume !== null) range.value = String(wifiStatus.currentVolume);
+      range.disabled = !wifiStatus.connected;
+    }
+    if (apply) apply.disabled = !wifiStatus.connected;
+    if (val) {
+      val.textContent = wifiStatus.connected && wifiStatus.currentVolume !== null
+        ? wifiStatus.currentVolume + ' / ' + max
+        : '--';
+    }
+    if (note) {
+      note.textContent = wifiStatus.connected ? 'Wi‑Fi 直连 · 写入后读回确认' : '连接 Wi‑Fi 后可控制';
+    }
+    updateStatus();
+  }
+
+  async function refreshLinkStatus() {
+    if (!link) return;
+    try {
+      const result = await link.status();
+      if (result && result.ok) setWifiState(result.status);
+    } catch {
+      // 主进程未就绪时静默，不打扰页面。
+    }
+  }
+
+  async function connectWifi() {
+    if (!link) {
+      toast('当前版本没有 Wi‑Fi 控制通道，请使用 1.0.5 或更高版本');
+      return;
+    }
+    const input = $('#fx-wifi-ip');
+    const host = (input && input.value ? input.value : '').trim();
+    if (!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)[0-9.]+$/.test(host)) {
+      toast('请输入 K17 的局域网 IP，例如 192.168.31.223');
+      return;
+    }
+    const button = $('[data-action="wifi-connect"]');
+    const stateEl = $('#fx-wifi-state');
+    if (button) button.disabled = true;
+    if (stateEl) stateEl.textContent = '连接中…';
+    try {
+      const result = await link.connect(host);
+      if (result && result.ok) {
+        state.wifiHost = host;
+        saveState();
+        setWifiState(result.status);
+        toast('已连接 ' + host + '，音量可调');
+      } else {
+        const message = (result && result.error) || '连接失败';
+        if (stateEl) stateEl.textContent = message;
+        toast('连接失败：' + message);
+      }
+    } catch (err) {
+      toast('连接失败：' + (err && err.message ? err.message : '未知错误'));
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function disconnectWifi() {
+    if (!link) return;
+    const button = $('[data-action="wifi-disconnect"]');
+    if (button) button.disabled = true;
+    try {
+      const result = await link.disconnect();
+      if (result && result.ok) setWifiState(result.status);
+      toast('已断开 K17 Wi‑Fi');
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function applyVolume() {
+    if (!link || !wifiStatus.connected) {
+      toast('请先连接 K17 Wi‑Fi');
+      return;
+    }
+    const range = $('#fx-volume-range');
+    const button = $('[data-action="volume-apply"]');
+    if (!range || !button) return;
+    button.disabled = true;
+    const value = Number(range.value);
+    try {
+      const result = await link.setVolume(value);
+      if (result && result.ok) {
+        setWifiState(result.status);
+        toast('音量已设置为 ' + value);
+      } else {
+        toast('设置失败：' + ((result && result.error) || '设备未响应'));
+      }
+    } catch (err) {
+      toast('设置失败：' + (err && err.message ? err.message : '未知错误'));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function deviceName() {
     const candidates = $$('button, span, div').filter((el) => {
       if (el.children.length !== 0) return false;
@@ -386,14 +558,24 @@
 
   function updateStatus() {
     const name = deviceName();
+    const viaWifi = Boolean(wifiStatus.connected);
     const dot = $('#fx-status-dot');
     const text = $('#fx-status-text');
     const device = $('#fx-device-name');
-    if (dot) dot.classList.toggle('fx-online', Boolean(name));
-    if (text) text.textContent = name ? '已连接设备，串行/USB 通道正常' : '等待连接设备，请在首页点“连接设备”';
-    if (device) device.textContent = name || '未连接';
+    if (dot) dot.classList.toggle('fx-online', Boolean(name) || viaWifi);
+    if (text) {
+      text.textContent = name
+        ? 'USB/串口设备已连接'
+        : viaWifi
+          ? 'Wi‑Fi 直连已连接，可调音量'
+          : '等待连接设备，请在首页点“连接设备”';
+    }
+    if (device) device.textContent = name || (viaWifi ? 'K17 Wi‑Fi' : '未连接');
     const title = $('#fiio-x-title');
-    if (title) title.textContent = (name ? name + ' ' : '') + '本地控制中心';
+    if (title) {
+      const label = name || (viaWifi ? 'K17' : '');
+      title.textContent = (label ? label + ' ' : '') + '本地控制中心';
+    }
   }
 
   function openCenter() {
@@ -401,6 +583,7 @@
     updateStatus();
     applyWallpaper();
     center.classList.add('fx-open');
+    refreshLinkStatus();
   }
 
   function closeCenter() {

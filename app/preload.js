@@ -15,4 +15,10 @@ contextBridge.exposeInMainWorld('fiioLocal', {
   openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),
   openLogs: () => ipcRenderer.invoke('app:open-logs'),
   quit: () => ipcRenderer.invoke('app:quit'),
+  link: {
+    connect: (host) => ipcRenderer.invoke('link:connect', host),
+    status: () => ipcRenderer.invoke('link:status'),
+    setVolume: (value) => ipcRenderer.invoke('link:set-volume', value),
+    disconnect: () => ipcRenderer.invoke('link:disconnect'),
+  },
 });
