@@ -1,7 +1,7 @@
 {
   "name": "fiio-control-web-local",
   "productName": "FiiO Control Web",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "FiiO Control Web 本地桌面版（非官方本地封装，便于离线启动与设备权限自动授权）",
   "main": "app/main.js",
   "author": {
@@ -14,18 +14,30 @@
     "start": "electron .",
     "smoke": "electron . --smoke-test",
     "mirror": "node tools/mirror_site.js",
+    "harden": "node tools/harden_app.js",
     "dist:portable": "electron-builder --win portable",
-    "dist:nsis": "electron-builder --win nsis"
+    "dist:nsis": "electron-builder --win nsis",
+    "dist:hardened": "node tools/harden_app.js && electron-builder --win nsis portable --config electron-builder.hardened.json",
+    "audit": "npm audit --omit=dev"
   },
   "devDependencies": {
     "electron": "45.6.2",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "javascript-obfuscator": "^4.1.1"
   },
   "build": {
     "appId": "com.local.fiio.control.web",
     "productName": "FiiO Control Web",
     "copyright": "© 2026 FIIO Control Web Local；非官方本地封装，FIIO Control Web 前端资源版权归飞傲（FiiO）所有",
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "directories": {
       "output": "dist",
       "buildResources": "build"

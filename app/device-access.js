@@ -188,15 +188,17 @@ function setupDeviceAccess({ session, getWindow, allowedOrigins, config, log }) 
       return false;
     }
 
-    // HID 必须放行，否则 Chromium 的 getDevices() 会一直挂起；
-    // 页面自身按 FIIO 的 vendorId 过滤，实际连接只会选择音频设备。
+    // HID 只放行飞傲及其已知音频芯片厂商；页面自身也会按 vendorId 过滤。
     // 串口不能在这里放行：否则 getPorts() 会暴露机器上所有 COM 口，
     // 页面会误判“已连接设备”并自动弹出连接框。
     if (details.deviceType === 'hid') {
-      if (FIIO_HID_VENDOR_IDS.has(details.vendorId)) {
+      const allowed = FIIO_HID_VENDOR_IDS.has(details.vendorId);
+      if (allowed) {
         log(`授予飞傲 HID 设备权限: ${hex4(details.vendorId)}:${hex4(details.productId)}`);
+      } else {
+        log(`拒绝非飞傲 HID 设备权限: ${hex4(details.vendorId)}:${hex4(details.productId)}`);
       }
-      return true;
+      return allowed;
     }
     if (details.deviceType === 'serial') {
       const allowed = Date.now() <= serialPermissionUntil;

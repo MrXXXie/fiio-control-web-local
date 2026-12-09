@@ -1,0 +1,55 @@
+{
+  "appId": "com.local.fiio.control.web",
+  "productName": "FIIO Control Web",
+  "copyright": "© 2026 FIIO Control Web Local；非官方本地封装，FIIO Control Web 前端资源版权归飞傲（FiiO）所有",
+  "asar": true,
+  "electronDist": "node_modules/electron/dist",
+  "electronFuses": {
+    "runAsNode": false,
+    "enableCookieEncryption": true,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false,
+    "enableEmbeddedAsarIntegrityValidation": true,
+    "onlyLoadAppFromAsar": true
+  },
+  "directories": {
+    "output": "C:/FIIO-Control-Web-1.0.3-build",
+    "buildResources": "build"
+  },
+  "files": [
+    "app_hardened/**/*",
+    "!**/*.map"
+  ],
+  "extraMetadata": {
+    "main": "app_hardened/app/main.js"
+  },
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      },
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "build/icon.ico",
+    "legalTrademarks": "FIIO Control Web Local / noreply@localhost",
+    "artifactName": "FIIO-Control-Web-${version}-portable.exe"
+  },
+  "portable": {
+    "artifactName": "FIIO-Control-Web-${version}-portable.exe",
+    "requestExecutionLevel": "user"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "artifactName": "FIIO-Control-Web-${version}-setup.exe",
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "FIIO Control Web"
+  },
+  "compression": "normal"
+}

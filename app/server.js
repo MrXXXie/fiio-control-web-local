@@ -33,6 +33,27 @@ const PROXY_PREFIXES = [
   '/search-peq-official',
 ];
 
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy': [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob:",
+    "font-src 'self' data:",
+    "connect-src 'self' https://fiiocontrol.fiio.com",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; '),
+};
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -101,13 +122,17 @@ function sanitizeCookie(cookie) {
     .replace(/;\s*Partitioned/gi, '');
 }
 
+function securityHeaders(extra = {}) {
+  return { ...SECURITY_HEADERS, ...extra };
+}
+
 function sendJson(res, status, payload) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
-  res.writeHead(status, {
+  res.writeHead(status, securityHeaders({
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.length,
     'Cache-Control': 'no-store',
-  });
+  }));
   res.end(body);
 }
 
@@ -184,6 +209,7 @@ async function proxyRequest(req, res, ctx) {
     const buf = Buffer.from(await upstream.arrayBuffer());
     responseHeaders['content-length'] = String(buf.length);
     responseHeaders['cache-control'] = responseHeaders['cache-control'] || 'no-store';
+    responseHeaders['x-content-type-options'] = 'nosniff';
     res.writeHead(upstream.status, responseHeaders);
     res.end(req.method === 'HEAD' ? undefined : buf);
     ctx.log(`${req.method} ${req.url} -> ${upstream.status} (${Date.now() - started}ms, proxy)`);
@@ -221,12 +247,11 @@ async function serveIndex(res, ctx, req, cacheable = false) {
   } catch {
     return sendJson(res, 500, { message: '本地站点文件缺失，请重新安装应用。' });
   }
-  const headers = {
+  const headers = securityHeaders({
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': stat.size,
     'Cache-Control': cacheable ? 'no-cache' : 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-  };
+  });
   res.writeHead(200, headers);
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).on('error', () => res.end()).pipe(res);
@@ -237,6 +262,21 @@ async function handleRequest(req, res, ctx) {
   const expected = [`127.0.0.1:${ctx.state.port}`, `localhost:${ctx.state.port}`];
   if (!expected.includes(host)) {
     return sendJson(res, 403, { message: 'Forbidden' });
+  }
+
+  // 浏览器跨站请求可能借本机代理带上 127.0.0.1 的 Cookie；只接受本地页面自身。
+  const requestOrigin = req.headers.origin;
+  if (requestOrigin) {
+    const allowedOrigins = [
+      `http://127.0.0.1:${ctx.state.port}`,
+      `http://localhost:${ctx.state.port}`,
+    ];
+    if (!allowedOrigins.includes(requestOrigin)) {
+      return sendJson(res, 403, { message: 'Forbidden origin' });
+    }
+  }
+  if (req.headers['sec-fetch-site'] === 'cross-site') {
+    return sendJson(res, 403, { message: 'Forbidden cross-site request' });
   }
 
   if (req.method === 'OPTIONS') {
@@ -291,14 +331,13 @@ async function handleRequest(req, res, ctx) {
   // 已存在的静态资源
   if (stat && stat.isFile()) {
     const ext = path.extname(filePath).toLowerCase();
-    const headers = {
+    const headers = securityHeaders({
       'Content-Type': contentTypeFor(filePath),
       'Content-Length': stat.size,
       'Cache-Control': pathname.startsWith('/static/')
         ? 'public, max-age=31536000, immutable'
         : 'no-cache',
-      'X-Content-Type-Options': 'nosniff',
-    };
+    });
     res.writeHead(200, headers);
     if (req.method === 'HEAD') return res.end();
     const stream = fs.createReadStream(filePath);
@@ -312,7 +351,7 @@ async function handleRequest(req, res, ctx) {
   // 带扩展名却不存在：说明是缺失的 chunk/图片，明确 404，避免把 HTML 当 JS 返回
   if (path.extname(pathname) !== '') {
     ctx.onHttpError?.(pathname, 404);
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.writeHead(404, securityHeaders({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }));
     return res.end('Not Found');
   }
 
