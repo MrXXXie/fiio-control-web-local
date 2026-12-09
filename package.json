@@ -5,8 +5,7 @@
   "description": "FiiO Control Web 本地桌面版（非官方本地封装，便于离线启动与设备权限自动授权）",
   "main": "app/main.js",
   "author": {
-    "name": "FIIO Control Web Local",
-    "email": "noreply@localhost"
+    "name": "FIIO Control Web Local"
   },
   "license": "MIT",
   "private": true,
@@ -28,7 +27,7 @@
   "build": {
     "appId": "com.local.fiio.control.web",
     "productName": "FiiO Control Web",
-    "copyright": "© 2026 FIIO Control Web Local；非官方本地封装，FIIO Control Web 前端资源版权归飞傲（FiiO）所有",
+    "copyright": "© 2026 FIIO Control Web Local 项目；非官方本地封装，FIIO Control Web 前端资源版权归飞傲（FiiO）所有",
     "asar": true,
     "electronFuses": {
       "runAsNode": false,
@@ -61,7 +60,7 @@
         }
       ],
       "icon": "build/icon.ico",
-      "legalTrademarks": "FIIO Control Web Local / noreply@localhost",
+      "legalTrademarks": "FIIO Control Web Local（非官方）",
       "artifactName": "FIIO-Control-Web-${version}-portable.exe"
     },
     "portable": {
