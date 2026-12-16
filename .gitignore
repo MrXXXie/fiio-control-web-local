@@ -1,12 +1,24 @@
+# dependencies
 node_modules/
-dist/
-dist2/
-dist-hard/
+
+# build outputs and local verification artifacts
+dist*/
 app_hardened/
 _check/
 __pycache__/
+产出/*.exe
+产出/安装包/
+
+# logs, certificates and crash dumps
 *.log
 *.pfx
-产出/*.exe
+*.dmp
 
-产出/安装包/
+# OS / editor noise
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.swp
+.vscode/
+.idea/

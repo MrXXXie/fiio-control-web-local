@@ -1,0 +1,13 @@
+# 文本文件在仓库与工作区统一使用 LF，避免 Windows 下产生无意义的换行差异
+* text=auto eol=lf
+
+# 二进制文件不得做文本转换或合并
+*.exe binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.wav binary
+*.woff binary
+*.woff2 binary
