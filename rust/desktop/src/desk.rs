@@ -1,0 +1,410 @@
+use crate::{
+    app::{Page, StudioApp, ToastKind},
+    theme::*,
+};
+use eframe::egui::{self, Color32, RichText};
+use fiio_control_rs::{
+    k17::{self, K17},
+    transport::serial::SerialTransport,
+};
+#[derive(Clone, Copy)]
+pub enum Action {
+    Read,
+    Select(u8),
+    Save,
+    ResetSc,
+    SaveSc,
+    WriteSc,
+    Control(usize, u8),
+}
+fn k17_save_allowed(online: bool, slot: u32, draft_count: usize, baseline_count: usize) -> bool {
+    online && (7..=16).contains(&slot) && (1..=31).contains(&draft_count) && baseline_count == 31
+}
+impl StudioApp {
+    pub fn can_save_k17(&self) -> bool {
+        self.k17
+            && self.busy.is_none()
+            && self.bands_dirty
+            && k17_save_allowed(
+                self.online,
+                self.peq_pre,
+                self.bands.len(),
+                self.original.len(),
+            )
+    }
+    pub fn serial_job(&mut self, action: Action) {
+        if self.busy.is_some() {
+            return;
+        }
+        if matches!(action, Action::Save) && !self.can_save_k17() {
+            self.set_toast(
+                "请连接并读回自定义槽，编辑有效草稿后再保存",
+                ToastKind::Error,
+            );
+            return;
+        }
+        let port = self.serial_port.trim().to_owned();
+        let baud = self.serial_baud;
+        if !matches!(action, Action::Read)
+            && self.transport_desc != format!("{port} · {baud} bps · Restmoment")
+        {
+            self.set_toast("串口参数有变更，请重新连接", ToastKind::Error);
+            return;
+        }
+        if matches!(action, Action::Read) {
+            self.transport_desc = format!("{port} · {baud} bps · Restmoment");
+        }
+        let id = self.peq_pre as u8;
+        let bands = self.bands.clone();
+        let old = self.original.clone();
+        self.background(move || {
+            let result = (|| {
+                if port.is_empty() {
+                    return Err(fiio_control_rs::Error::Invalid(
+                        "请在设置中选择 K17 串口".into(),
+                    ));
+                }
+                let mut d = K17(Box::new(SerialTransport::open(&port, baud)?));
+                match action {
+                    Action::Read => d.read(),
+                    Action::Select(next) => d.select(id, next),
+                    Action::Save => d.save(id, &bands, &old).map(|b| (id, b)),
+                    _ => unreachable!(),
+                }
+            })();
+            Box::new(move |a| match result {
+                Ok((slot, actual)) => {
+                    a.online = true;
+                    a.last_product = a.product.clone();
+                    a.peq_pre = slot.into();
+                    a.peq_switch = slot != 17;
+                    a.original = actual.clone();
+                    if let Some(i) = slot.checked_sub(7).filter(|v| *v < 10) {
+                        if matches!(action, Action::Save) {
+                            a.counts[i as usize] = bands.len()
+                        }
+                    }
+                    if !matches!(action, Action::Select(_)) || !a.bands_dirty {
+                        a.bands = actual;
+                        if (7..=16).contains(&slot) {
+                            let n = a.counts[(slot - 7) as usize].clamp(1, 31);
+                            if a.bands[n..].iter().all(|b| b.gain == 0.) {
+                                a.bands.truncate(n)
+                            }
+                        }
+                        a.bands_dirty = false;
+                        a.selected_band = None;
+                        a.drag_band = None;
+                    }
+                    a.target = slot;
+                    a.set_toast(
+                        if matches!(action, Action::Read) {
+                            "已读取 K17 · 31 段"
+                        } else {
+                            "设备回读一致"
+                        },
+                        ToastKind::Ok,
+                    )
+                }
+                Err(e) => {
+                    a.online = false;
+                    a.set_toast(format!("串口失败，请重读 · {e}"), ToastKind::Error)
+                }
+            })
+        });
+    }
+    fn slot(&self, id: u8) -> String {
+        match id {
+            0..=6 => {
+                ["爵士", "摇滚", "节奏布鲁斯", "嘻哈", "流行", "舞曲", "古典"][id as usize].into()
+            }
+            7..=16 => self.names[(id - 7) as usize].clone(),
+            _ => "关闭均衡器".into(),
+        }
+    }
+    pub fn selector(&mut self, ui: &mut egui::Ui) {
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(title("设备均衡器"));
+                if self.online {
+                    chip(ui, &self.slot(self.peq_pre as u8), GREEN)
+                } else {
+                    chip(ui, "未读取", AMBER)
+                }
+                egui::ComboBox::from_id_salt("k17-presets")
+                    .width(155.)
+                    .selected_text(self.slot(self.target))
+                    .show_ui(ui, |ui| {
+                        for n in 0..=17 {
+                            let label = self.slot(n);
+                            ui.selectable_value(&mut self.target, n, label);
+                        }
+                    });
+                if ui
+                    .add_enabled(
+                        self.online && self.target as u32 != self.peq_pre,
+                        primary_button("切换"),
+                    )
+                    .clicked()
+                {
+                    self.pending = Some(Action::Select(self.target))
+                }
+                if ui.add(ghost_button("重读")).clicked() {
+                    self.pending = Some(Action::Read)
+                }
+                if ui.add(ghost_button("命名")).clicked() {
+                    self.page = Page::Presets
+                }
+            });
+            ui.add_space(6.);
+            ui.label(label(if self.bands_dirty {
+                "切换预设将保留编辑草稿。重读会替换草稿。"
+            } else {
+                "选择自定义槽后可写入曲线。名称保存在本机。"
+            }));
+        });
+    }
+    pub fn library(&mut self, ui: &mut egui::Ui) {
+        self.selector(ui);
+        ui.add_space(12.);
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(title("自定义均衡器"));
+            ui.label(label(
+                "直接修改名称，关闭时自动保存。设备屏幕仍使用原槽号。",
+            ));
+            for i in 0..10 {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{:02}", i + 1));
+                    let edit =
+                        ui.add(egui::TextEdit::singleline(&mut self.names[i]).char_limit(24));
+                    if edit.lost_focus()
+                        && (self.names[i].trim().is_empty()
+                            || self
+                                .names
+                                .iter()
+                                .enumerate()
+                                .any(|(k, v)| k != i && v.trim() == self.names[i].trim()))
+                    {
+                        self.names[i] = format!("自定义 {:02}", i + 1);
+                    }
+                    ui.label(format!("{} 段", self.counts[i]));
+                    let n = i as u8 + 7;
+                    if ui
+                        .add_enabled(
+                            self.online && self.peq_pre != n as u32,
+                            ghost_button("切换到此预设"),
+                        )
+                        .clicked()
+                    {
+                        self.pending = Some(Action::Select(n))
+                    }
+                    if self.online
+                        && self.peq_pre == n as u32
+                        && ui.add(primary_button("编辑当前")).clicked()
+                    {
+                        self.page = Page::Equalizer
+                    }
+                });
+            }
+        });
+    }
+    pub fn editor(&mut self, ui: &mut egui::Ui) {
+        self.selector(ui);
+        ui.add_space(10.);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(title("有效段数"));
+            let mut n = self.bands.len();
+            if ui.add(egui::Slider::new(&mut n, 1..=31)).changed() {
+                self.bands.truncate(n);
+                while self.bands.len() < n {
+                    self.bands.push(k17::flat(self.bands.len()))
+                }
+                self.selected_band = None;
+                self.bands_dirty = true;
+            }
+            if ui.button("平直草稿").clicked() {
+                self.bands = (0..n).map(k17::flat).collect();
+                self.bands_dirty = true
+            }
+            if ui
+                .add_enabled(self.can_save_k17(), primary_button("保存并回读"))
+                .clicked()
+            {
+                self.pending = Some(Action::Save)
+            }
+        });
+        ui.label(label(
+            "硬件固定 31 段，未使用段写为 0 dB。频率、增益和 Q 将就近匹配设备档位。",
+        ));
+    }
+    pub fn tiles(&mut self, ui: &mut egui::Ui) {
+        self.selector(ui);
+        ui.add_space(12.);
+        for pair in [
+            [("工作模式", 0x936933), ("本地播放", 0xa45138)],
+            [("均衡器", 0x40653e), ("多媒体服务", 0x8d4044)],
+            [("连接与设置", 0x493879), ("桌面组件", 0x304862)],
+        ] {
+            ui.columns(2, |cols| {
+                for (u, (name, c)) in cols.iter_mut().zip(pair) {
+                    let button = egui::Button::new(
+                        RichText::new(name).size(17.).strong().color(Color32::WHITE),
+                    )
+                    .corner_radius(12)
+                    .fill(Color32::from_rgb(
+                        (c >> 16) as u8,
+                        (c >> 8) as u8,
+                        c as u8,
+                    ));
+                    if u.add_sized([u.available_width(), 72.], button).clicked() {
+                        match name {
+                            "均衡器" => self.page = Page::Equalizer,
+                            "连接与设置" => self.page = Page::Settings,
+                            "桌面组件" => {
+                                self.remote.start(u.ctx(), "工作模式");
+                                self.compact(u.ctx(), true)
+                            }
+                            _ => {
+                                self.page = Page::Remote;
+                                self.remote.start(u.ctx(), name)
+                            }
+                        }
+                    }
+                }
+            });
+            ui.add_space(8.);
+        }
+        ui.label(label(
+            "工作模式、音量与播放使用局域网连接。串口只负责均衡器。",
+        ));
+    }
+    fn compact(&mut self, ctx: &egui::Context, on: bool) {
+        use egui::ViewportCommand::*;
+        self.mini = on;
+        ctx.send_viewport_cmd(MinInnerSize(if on {
+            egui::vec2(340., 420.)
+        } else {
+            egui::vec2(940., 650.)
+        }));
+        ctx.send_viewport_cmd(InnerSize(if on {
+            egui::vec2(390., 690.)
+        } else {
+            egui::vec2(1280., 850.)
+        }));
+        ctx.send_viewport_cmd(WindowLevel(if on {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        }));
+    }
+    pub fn widget(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(title("K17"));
+            if ui.button("返回主窗口").clicked() {
+                self.compact(ui.ctx(), false)
+            }
+        });
+        egui::ScrollArea::vertical().show(ui, |ui| self.remote.ui(ui));
+    }
+    pub fn confirm(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending else { return };
+        if self.busy.is_some() {
+            return;
+        }
+        if matches!(action, Action::Save) && !self.can_save_k17() {
+            self.pending = None;
+            self.set_toast(
+                "请连接并读回自定义槽，编辑有效草稿后再保存",
+                ToastKind::Error,
+            );
+            return;
+        }
+        let msg = match action {
+            Action::Select(id) => format!(
+                "将设备均衡器切换到「{}」。音色和响度可能变化。",
+                self.slot(id)
+            ),
+            Action::Read => "重新读取设备将替换未保存的草稿。".into(),
+            Action::Save => format!(
+                "覆盖「{}」的 31 段参数，其中 {} 段归零。中断可能仅写入部分频段。",
+                self.slot(self.peq_pre as u8),
+                31 - self.bands.len()
+            ),
+            Action::ResetSc => "重置当前设备预设，现有内容将丢失。".into(),
+            Action::Control(i, v) => format!(
+                "写入{} = {v} 并回读。",
+                ["音量上限", "输出模式", "滤波模式"][i]
+            ),
+            _ => "覆盖设备参数并回读。".into(),
+        };
+        egui::Modal::new("confirm".into()).show(ctx, |ui| {
+            ui.set_max_width(410.);
+            ui.heading("确认设备操作");
+            ui.label(msg);
+            ui.horizontal(|ui| {
+                if ui.button("取消").clicked() {
+                    self.pending = None
+                }
+                if ui.add(primary_button("确认")).clicked() {
+                    self.pending = None;
+                    match action {
+                        Action::SaveSc => self.save_preset(),
+                        Action::ResetSc => self.reset_preset(),
+                        Action::WriteSc => self.write_bands(),
+                        Action::Control(i, v) => self.control(i, v),
+                        _ => self.serial_job(action),
+                    }
+                }
+            });
+        });
+    }
+    pub fn control(&mut self, i: usize, v: u8) {
+        let Some(d) = self.device.as_mut() else {
+            return;
+        };
+        let result = match i {
+            0 => d
+                .get_vol_max()
+                .and_then(|_| d.set_vol_max(v))
+                .and_then(|_| d.get_vol_max()),
+            1 => d
+                .get_vol_output()
+                .and_then(|_| d.set_vol_output(v))
+                .and_then(|_| d.get_vol_output()),
+            _ => d
+                .get_filter_mode()
+                .and_then(|_| d.set_filter_mode(v))
+                .and_then(|_| d.get_filter_mode()),
+        };
+        if result.ok() == Some(v) {
+            self.set_toast("回读一致", ToastKind::Ok)
+        } else {
+            self.set_toast("回读失败", ToastKind::Error)
+        }
+        self.refresh_all()
+    }
+}
+
+#[cfg(test)]
+mod save_guard_tests {
+    use super::*;
+    #[test]
+    fn only_connected_custom_slots_with_valid_baseline_and_draft_are_writable() {
+        for slot in 0..=17 {
+            assert_eq!(
+                k17_save_allowed(true, slot, 1, 31),
+                (7..=16).contains(&slot)
+            );
+            assert_eq!(
+                k17_save_allowed(true, slot, 31, 31),
+                (7..=16).contains(&slot)
+            );
+            assert!(!k17_save_allowed(false, slot, 31, 31));
+            assert!(!k17_save_allowed(true, slot, 0, 31));
+            assert!(!k17_save_allowed(true, slot, 32, 31));
+            assert!(!k17_save_allowed(true, slot, 31, 30));
+        }
+    }
+}

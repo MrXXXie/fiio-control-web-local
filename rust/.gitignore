@@ -1,0 +1,10 @@
+# Local Rust builds and personal settings
+**/target/
+**/app.ron
+**/SHA256SUMS.txt
+**/package/
+**/qa-logs/
+*.exe
+*.pdb
+*.log
+**/target-public/

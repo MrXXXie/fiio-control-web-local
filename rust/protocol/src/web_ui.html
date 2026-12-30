@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FiiO Control · Rust 重写</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #08090c; --panel: #12141a; --panel2: #191c24; --line: rgba(255,255,255,.08);
+    --text: #f2f4f8; --muted: #8b91a1; --red: #d7193f; --red2: #ff3b5f; --green: #4fd1a1; --amber: #e9b45a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background:
+      radial-gradient(900px 480px at 12% -10%, rgba(215,25,63,.18), transparent 70%),
+      radial-gradient(700px 500px at 110% 10%, rgba(73,96,255,.10), transparent 70%), var(--bg);
+    color: var(--text); font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 26px 18px 48px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .mark { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center;
+    background: linear-gradient(145deg, #e11d48, #8d0d25); font-weight: 900; font-size: 22px; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .badge { font-size: 11px; color: #ffb7c5; border: 1px solid rgba(255,59,95,.35); background: rgba(215,25,63,.14);
+    padding: 5px 10px; border-radius: 999px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 22px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .card .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+  .card .v { font-size: 17px; margin-top: 5px; font-weight: 600; word-break: break-all; }
+  .card .v.small { font-size: 13px; font-weight: 500; color: #c8cdd9; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 16px; }
+  .panel h2 { margin: 0 0 4px; font-size: 15px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 14px; line-height: 1.6; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  button, select, input { font: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+    border-radius: 9px; padding: 8px 14px; transition: .15s; }
+  button:hover { border-color: rgba(255,80,110,.55); }
+  button.primary { background: linear-gradient(145deg, #d7193f, #a5102e); border-color: transparent; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.danger { border-color: rgba(255,80,110,.4); color: #ffb7c5; }
+  button:disabled { opacity: .5; cursor: wait; }
+  select, input[type=number], input[type=text] {
+    background: #0e1015; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px;
+  }
+  input[type=number] { width: 92px; }
+  select { width: 102px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 11px; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  td { padding: 7px 6px; border-bottom: 1px solid rgba(255,255,255,.045); }
+  td.pos { color: var(--muted); width: 44px; }
+  tr:last-child td { border-bottom: 0; }
+  .status { margin-top: 14px; min-height: 20px; font-size: 12px; color: var(--muted); }
+  .status.ok { color: var(--green); }
+  .status.err { color: #ff8ca0; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+  .tab { padding: 7px 14px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); cursor: pointer; }
+  .tab.active { background: rgba(215,25,63,.16); border-color: rgba(255,80,110,.45); color: #ffd5dd; }
+  .hidden { display: none; }
+  footer { color: #5f6573; font-size: 11px; text-align: center; margin-top: 26px; line-height: 1.8; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="mark">F</div>
+      <div>
+        <h1>FIIO CONTROL · Rust 重写</h1>
+        <div class="sub">SC / Gigawit 协议 · 本地控制面板</div>
+      </div>
+    </div>
+    <span class="badge">仅本机 / 局域网</span>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="k">设备</div><div class="v" id="product">—</div></div>
+    <div class="card"><div class="k">传输</div><div class="v small" id="transport">—</div></div>
+    <div class="card"><div class="k">固件版本</div><div class="v" id="firmware">—</div></div>
+    <div class="card"><div class="k">PEQ 段数</div><div class="v" id="peqCount">—</div></div>
+    <div class="card"><div class="k">最大音量</div><div class="v" id="volMax">—</div></div>
+    <div class="card"><div class="k">当前旧版预设</div><div class="v" id="peqPre">—</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>基础控制</h2>
+    <p class="hint">开关 PEQ、设置全局增益。写入后会自动回读确认。</p>
+    <div class="row">
+      <span>PEQ 开关：</span>
+      <strong id="switchState" style="min-width:38px">—</strong>
+      <button id="toggleSwitch">切换</button>
+      <span style="margin-left:18px">全局增益 (dB)：</span>
+      <input type="number" id="gainInput" step="0.1" min="-12" max="12" value="0">
+      <button id="applyGain">应用</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="tabs">
+      <div class="tab active" data-tab="legacy">设备 PEQ（旧版单段）</div>
+      <div class="tab" data-tab="preset">PEQ V2 预设</div>
+    </div>
+
+    <div id="tab-legacy">
+      <h2>设备 PEQ</h2>
+      <p class="hint">读取设备当前 10 段 PEQ 参数。修改后点“写入全部”逐段发送旧版 PEQ_PARAMS 帧。</p>
+      <div class="row">
+        <button id="loadLegacy">重新读取</button>
+        <button id="writeLegacy" class="primary">写入全部</button>
+      </div>
+      <table>
+        <thead><tr><th>#</th><th>频率 (Hz)</th><th>增益 (dB)</th><th>Q</th><th>滤波类型</th></tr></thead>
+        <tbody id="legacyBody"></tbody>
+      </table>
+    </div>
+
+    <div id="tab-preset" class="hidden">
+      <h2>PEQ V2 预设</h2>
+      <p class="hint">读取/保存 PEQ V2 预设（PEQ_PRESET_PARAMS）。10 段会自动拆成 6+4 两个包发送。</p>
+      <div class="row">
+        <span>预设：</span>
+        <select id="presetSelect"></select>
+        <button id="loadPreset">读取预设</button>
+        <button id="savePreset" class="primary">保存到预设</button>
+        <button id="resetPreset" class="danger">重置预设</button>
+      </div>
+      <div class="row">
+        <span>masterGain (dB)：</span>
+        <input type="number" id="masterGain" step="0.1" min="-12" max="12" value="0">
+      </div>
+      <table>
+        <thead><tr><th>#</th><th>频率 (Hz)</th><th>增益 (dB)</th><th>Q</th><th>滤波类型</th></tr></thead>
+        <tbody id="presetBody"></tbody>
+      </table>
+    </div>
+
+    <div class="status" id="status">正在加载设备信息…</div>
+  </div>
+
+  <footer>
+    fiio-control-rs · 本地 Web UI · 非飞傲官方项目<br>
+    真实设备请先只读，确认型号与响应正常后再写入。
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const FILTERS = [
+  ['peak', 'PEAK'], ['low_shelf', 'LOW_SHELF'], ['high_shelf', 'HIGH_SHELF'],
+  ['band_pass', 'BAND_PASS'], ['low_pass', 'LOW_PASS'], ['high_pass', 'HIGH_PASS']
+];
+let legacyBands = [];
+let presetBands = [];
+let currentPreset = null;
+
+function setStatus(text, kind = '') {
+  const el = $('status');
+  el.textContent = text;
+  el.className = 'status' + (kind ? ' ' + kind : '');
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error(`HTTP ${res.status}: ${text.slice(0, 120)}`); }
+  if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function renderBands(tbodyId, bands, onChange) {
+  const tbody = $(tbodyId);
+  tbody.innerHTML = '';
+  bands.forEach((b, idx) => {
+    const tr = document.createElement('tr');
+    const typeOptions = FILTERS.map(([v, label]) =>
+      `<option value="${v}" ${v === b.filterType ? 'selected' : ''}>${label}</option>`).join('');
+    tr.innerHTML = `
+      <td class="pos">${b.position}</td>
+      <td><input type="number" data-k="frequency" step="1" min="20" max="20000" value="${Number(b.frequency).toFixed(0)}"></td>
+      <td><input type="number" data-k="gain" step="0.1" min="-12" max="12" value="${Number(b.gain).toFixed(1)}"></td>
+      <td><input type="number" data-k="qValue" step="0.01" min="0.25" max="8" value="${Number(b.qValue).toFixed(2)}"></td>
+      <td><select data-k="filterType">${typeOptions}</select></td>`;
+    tr.querySelectorAll('[data-k]').forEach((input) => {
+      input.addEventListener('change', () => {
+        const k = input.dataset.k;
+        if (k === 'filterType') b.filterType = input.value;
+        else b[k] = Number(input.value);
+        if (onChange) onChange(idx, b);
+      });
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+async function loadInfo() {
+  const info = await api('/api/info');
+  $('product').textContent = info.product;
+  $('transport').textContent = info.transport;
+  $('firmware').textContent = info.firmware || '—';
+  $('peqCount').textContent = info.peqCount;
+  $('volMax').textContent = info.volMax;
+  $('peqPre').textContent = info.peqPre;
+  $('switchState').textContent = info.peqSwitch ? 'ON' : 'OFF';
+  $('switchState').style.color = info.peqSwitch ? '#4fd1a1' : '#ff8ca0';
+  $('gainInput').value = Number(info.globalGain).toFixed(1);
+}
+
+async function loadLegacy() {
+  const data = await api('/api/peq');
+  legacyBands = data.bands;
+  renderBands('legacyBody', legacyBands);
+}
+
+async function loadPresetList() {
+  const data = await api('/api/presets');
+  const sel = $('presetSelect');
+  const old = sel.value;
+  sel.innerHTML = (data.ids || []).map((id) => `<option value="${id}">${id}</option>`).join('');
+  if (old && [...sel.options].some((o) => o.value === old)) sel.value = old;
+  if (!sel.options.length) setStatus('设备未返回 PEQ V2 预设列表（可能固件不支持 V2）。', 'err');
+}
+
+async function loadPreset(id) {
+  const data = await api(`/api/preset/${id}`);
+  const p = data.preset;
+  currentPreset = p;
+  presetBands = p.bands || [];
+  $('masterGain').value = Number(p.masterGain).toFixed(1);
+  renderBands('presetBody', presetBands);
+}
+
+async function init() {
+  try {
+    await loadInfo();
+    await loadLegacy();
+    await loadPresetList();
+    if ($('presetSelect').options.length) {
+      await loadPreset($('presetSelect').value);
+    }
+    setStatus('已连接设备，参数为实时读取。', 'ok');
+  } catch (e) {
+    setStatus('加载失败：' + e.message, 'err');
+  }
+}
+
+function bind() {
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      const name = tab.dataset.tab;
+      $('tab-legacy').classList.toggle('hidden', name !== 'legacy');
+      $('tab-preset').classList.toggle('hidden', name !== 'preset');
+    });
+  });
+
+  $('toggleSwitch').addEventListener('click', async () => {
+    const on = $('switchState').textContent !== 'ON';
+    try {
+      await api('/api/peq/switch', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ on }) });
+      await loadInfo();
+      setStatus(`PEQ 已切换为 ${on ? 'ON' : 'OFF'}（已回读）。`, 'ok');
+    } catch (e) { setStatus('切换失败：' + e.message, 'err'); }
+  });
+
+  $('applyGain').addEventListener('click', async () => {
+    try {
+      const db = Number($('gainInput').value);
+      await api('/api/gain', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ db }) });
+      await loadInfo();
+      setStatus(`全局增益已设置为 ${db.toFixed(1)} dB（已回读）。`, 'ok');
+    } catch (e) { setStatus('设置增益失败：' + e.message, 'err'); }
+  });
+
+  $('loadLegacy').addEventListener('click', async () => {
+    try { await loadLegacy(); setStatus('已重新读取设备 PEQ。', 'ok'); }
+    catch (e) { setStatus('读取失败：' + e.message, 'err'); }
+  });
+
+  $('writeLegacy').addEventListener('click', async () => {
+    try {
+      await api('/api/peq', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ bands: legacyBands }) });
+      await loadLegacy();
+      setStatus(`已写入 ${legacyBands.length} 段 PEQ 并回读。`, 'ok');
+    } catch (e) { setStatus('写入失败：' + e.message, 'err'); }
+  });
+
+  $('loadPreset').addEventListener('click', async () => {
+    try {
+      const id = Number($('presetSelect').value);
+      await loadPreset(id);
+      setStatus(`已读取预设 ${id}。`, 'ok');
+    } catch (e) { setStatus('读取预设失败：' + e.message, 'err'); }
+  });
+
+  $('presetSelect').addEventListener('change', async () => {
+    try {
+      await loadPreset(Number($('presetSelect').value));
+      setStatus('已切换预设。', 'ok');
+    } catch (e) { setStatus('读取预设失败：' + e.message, 'err'); }
+  });
+
+  $('savePreset').addEventListener('click', async () => {
+    try {
+      const id = Number($('presetSelect').value);
+      const preset = currentPreset || { presetId: id, masterGain: 0, totalBandCount: presetBands.length, bands: presetBands };
+      preset.presetId = id;
+      preset.masterGain = Number($('masterGain').value);
+      preset.totalBandCount = presetBands.length;
+      preset.bands = presetBands;
+      await api(`/api/preset/${id}`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(preset) });
+      await loadPreset(id);
+      setStatus(`已保存预设 ${id} 并回读。`, 'ok');
+    } catch (e) { setStatus('保存预设失败：' + e.message, 'err'); }
+  });
+
+  $('resetPreset').addEventListener('click', async () => {
+    try {
+      const id = Number($('presetSelect').value);
+      if (!confirm(`确定重置预设 ${id}？`)) return;
+      await api(`/api/preset/${id}/reset`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+      await loadPreset(id);
+      setStatus(`已重置预设 ${id} 并回读。`, 'ok');
+    } catch (e) { setStatus('重置失败：' + e.message, 'err'); }
+  });
+}
+
+bind();
+init();
+</script>
+</body>
+</html>

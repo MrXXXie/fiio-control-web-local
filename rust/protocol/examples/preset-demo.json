@@ -1,0 +1,17 @@
+{
+  "presetId": 1,
+  "masterGain": -6.5,
+  "totalBandCount": 10,
+  "bands": [
+    { "position": 0, "frequency": 31, "gain": -0.8, "qValue": 1.41, "filterType": "peak" },
+    { "position": 1, "frequency": 63, "gain": -1.9, "qValue": 1.41, "filterType": "peak" },
+    { "position": 2, "frequency": 125, "gain": -2.7, "qValue": 1.41, "filterType": "peak" },
+    { "position": 3, "frequency": 250, "gain": -4.1, "qValue": 1.41, "filterType": "peak" },
+    { "position": 4, "frequency": 500, "gain": -4.7, "qValue": 1.41, "filterType": "peak" },
+    { "position": 5, "frequency": 1000, "gain": -3.6, "qValue": 1.41, "filterType": "peak" },
+    { "position": 6, "frequency": 2000, "gain": -3.4, "qValue": 1.41, "filterType": "peak" },
+    { "position": 7, "frequency": 4000, "gain": -1.2, "qValue": 1.41, "filterType": "peak" },
+    { "position": 8, "frequency": 8000, "gain": -2.0, "qValue": 1.41, "filterType": "peak" },
+    { "position": 9, "frequency": 16000, "gain": -3.0, "qValue": 1.41, "filterType": "peak" }
+  ]
+}
