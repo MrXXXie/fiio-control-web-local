@@ -1,24 +1,6 @@
-# dependencies
-node_modules/
-
-# build outputs and local verification artifacts
-dist*/
-app_hardened/
-_check/
-__pycache__/
-产出/*.exe
-产出/安装包/
-
-# logs, certificates and crash dumps
-*.log
-*.pfx
-*.dmp
-
-# OS / editor noise
-.DS_Store
-Thumbs.db
-Desktop.ini
-*.tmp
-*.swp
-.vscode/
-.idea/
+target-public/
+privacy-target/
+qa-logs/
+qa-dist/
+dist/
+*.zip
