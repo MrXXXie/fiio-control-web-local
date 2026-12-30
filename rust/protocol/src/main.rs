@@ -153,7 +153,9 @@ fn parse_on_off(s: &str) -> Result<bool> {
     match s.trim().to_ascii_lowercase().as_str() {
         "1" | "on" | "true" | "yes" => Ok(true),
         "0" | "off" | "false" | "no" => Ok(false),
-        other => Err(Error::Invalid(format!("expected on/off/1/0, got `{other}`"))),
+        other => Err(Error::Invalid(format!(
+            "expected on/off/1/0, got `{other}`"
+        ))),
     }
 }
 
@@ -168,7 +170,9 @@ fn max_payload(cli: &Cli) -> usize {
 fn connect(cli: &Cli) -> Result<Device> {
     if cli.mock {
         let t = MockTransport::new();
-        return Ok(Device::new(Box::new(t), "SC Device").with_timeout(Duration::from_millis(cli.timeout)));
+        return Ok(
+            Device::new(Box::new(t), "SC Device").with_timeout(Duration::from_millis(cli.timeout))
+        );
     }
 
     match cli.transport.to_ascii_lowercase().as_str() {
@@ -180,11 +184,14 @@ fn connect(cli: &Cli) -> Result<Device> {
                     .as_deref()
                     .ok_or_else(|| Error::Invalid("--port COMx is required for serial".into()))?;
                 let t = fiio_control_rs::transport::serial::SerialTransport::open(name, cli.baud)?;
-                Ok(Device::new(Box::new(t), "SC Device").with_timeout(Duration::from_millis(cli.timeout)))
+                Ok(Device::new(Box::new(t), "SC Device")
+                    .with_timeout(Duration::from_millis(cli.timeout)))
             }
             #[cfg(not(feature = "serial"))]
             {
-                Err(Error::Unsupported("binary was built without `serial` feature".into()))
+                Err(Error::Unsupported(
+                    "binary was built without `serial` feature".into(),
+                ))
             }
         }
         "hid" => {
@@ -209,8 +216,8 @@ fn connect(cli: &Cli) -> Result<Device> {
                     }
                 })
                 .collect();
-            filtered.retain(|d|d.input_len>=9 && d.output_len>=9);
-            filtered.sort_by_key(|d|(d.usage_page<0xff00,d.usage==0,d.output_len<64));
+            filtered.retain(|d| d.input_len >= 9 && d.output_len >= 9);
+            filtered.sort_by_key(|d| (d.usage_page < 0xff00, d.usage == 0, d.output_len < 64));
             if filtered.is_empty() {
                 return Err(Error::NoDevice);
             }
@@ -370,7 +377,10 @@ fn cmd_demo() -> Result<()> {
     }
 
     dev.set_peq_switch(true)?;
-    println!("PEQ 开关: {}", if dev.get_peq_switch()? { "on" } else { "off" });
+    println!(
+        "PEQ 开关: {}",
+        if dev.get_peq_switch()? { "on" } else { "off" }
+    );
     println!("\n旧版单段读取回读:");
     println!("pos       freq        gain       Q   type");
     for i in 0..dev.peq_count()? {
@@ -406,10 +416,10 @@ fn cmd_demo() -> Result<()> {
 }
 
 fn read_line_preset(file: &str, id: u16) -> Result<PeqPreset> {
-    let text = std::fs::read_to_string(file)
-        .map_err(|e| Error::Transport(format!("read {file}: {e}")))?;
-    let mut preset: PeqPreset = serde_json::from_str(&text)
-        .map_err(|e| Error::Invalid(format!("parse {file}: {e}")))?;
+    let text =
+        std::fs::read_to_string(file).map_err(|e| Error::Transport(format!("read {file}: {e}")))?;
+    let mut preset: PeqPreset =
+        serde_json::from_str(&text).map_err(|e| Error::Invalid(format!("parse {file}: {e}")))?;
     preset.preset_id = id;
     Ok(preset)
 }
@@ -439,14 +449,28 @@ fn cmd_repl(cli: &Cli) -> Result<()> {
             "peq" => cmd_peq_get(&mut dev, None),
             "band" => {
                 if parts.len() < 5 {
-                    Err(Error::Invalid("usage: band <i> <freq> <gain> <q> [type]".into()))
+                    Err(Error::Invalid(
+                        "usage: band <i> <freq> <gain> <q> [type]".into(),
+                    ))
                 } else {
                     let band = PeqBand::new(
-                        parts[1].parse().map_err(|_| Error::Invalid("bad band".into()))?,
-                        parts[2].parse().map_err(|_| Error::Invalid("bad freq".into()))?,
-                        parts[3].parse().map_err(|_| Error::Invalid("bad gain".into()))?,
-                        parts[4].parse().map_err(|_| Error::Invalid("bad q".into()))?,
-                        if parts.len() > 5 { parts[5].parse()? } else { FilterType::Peak },
+                        parts[1]
+                            .parse()
+                            .map_err(|_| Error::Invalid("bad band".into()))?,
+                        parts[2]
+                            .parse()
+                            .map_err(|_| Error::Invalid("bad freq".into()))?,
+                        parts[3]
+                            .parse()
+                            .map_err(|_| Error::Invalid("bad gain".into()))?,
+                        parts[4]
+                            .parse()
+                            .map_err(|_| Error::Invalid("bad q".into()))?,
+                        if parts.len() > 5 {
+                            parts[5].parse()?
+                        } else {
+                            FilterType::Peak
+                        },
                     );
                     dev.set_peq_band(&band)?;
                     println!("已写入 band {}", band.position);
@@ -454,7 +478,11 @@ fn cmd_repl(cli: &Cli) -> Result<()> {
                 }
             }
             "switch" => {
-                let on = parts.get(1).map(|s| parse_on_off(s)).transpose()?.unwrap_or(true);
+                let on = parts
+                    .get(1)
+                    .map(|s| parse_on_off(s))
+                    .transpose()?
+                    .unwrap_or(true);
                 dev.set_peq_switch(on)?;
                 println!("PEQ 开关 -> {}", if on { "on" } else { "off" });
                 Ok(())
@@ -491,14 +519,23 @@ fn cmd_repl(cli: &Cli) -> Result<()> {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    #[cfg(feature="serial")]
-    if cli.transport=="k17" && !cli.mock {
-        if !matches!(cli.command,Commands::Info){return Err(Error::Invalid("K17 CLI supports read-only info".into()))}
-        let port=cli.port.as_deref().ok_or(Error::NoDevice)?;
-        let mut dev=fiio_control_rs::k17::K17(Box::new(fiio_control_rs::transport::serial::SerialTransport::open(port,57600)?));
-        let (id,bands)=dev.read()?;
-        println!("K17 {port} preset={id} bands={} first={} last={}",bands.len(),bands[0].frequency,bands[30].frequency);
-        return Ok(())
+    #[cfg(feature = "serial")]
+    if cli.transport == "k17" && !cli.mock {
+        if !matches!(cli.command, Commands::Info) {
+            return Err(Error::Invalid("K17 CLI supports read-only info".into()));
+        }
+        let port = cli.port.as_deref().ok_or(Error::NoDevice)?;
+        let mut dev = fiio_control_rs::k17::K17(Box::new(
+            fiio_control_rs::transport::serial::SerialTransport::open(port, 57600)?,
+        ));
+        let (id, bands) = dev.read()?;
+        println!(
+            "K17 {port} preset={id} bands={} first={} last={}",
+            bands.len(),
+            bands[0].frequency,
+            bands[30].frequency
+        );
+        return Ok(());
     }
     match &cli.command {
         Commands::List => cmd_list(&cli),
@@ -541,11 +578,20 @@ fn run(cli: Cli) -> Result<()> {
             match &cli.command {
                 Commands::Info => cmd_info(&mut dev),
                 Commands::PeqGet { band } => cmd_peq_get(&mut dev, *band),
-                Commands::PeqSet { band, freq, gain, q, filter } => {
+                Commands::PeqSet {
+                    band,
+                    freq,
+                    gain,
+                    q,
+                    filter,
+                } => {
                     let ft: FilterType = filter.parse()?;
                     let b = PeqBand::new(*band, *freq, *gain, *q, ft);
                     dev.set_peq_band(&b)?;
-                    println!("已写入 band {}: {:.2} Hz {:.2} dB Q {:.2} {}", b.position, b.frequency, b.gain, b.q_value, b.filter_type);
+                    println!(
+                        "已写入 band {}: {:.2} Hz {:.2} dB Q {:.2} {}",
+                        b.position, b.frequency, b.gain, b.q_value, b.filter_type
+                    );
                     Ok(())
                 }
                 Commands::PeqSwitch { value } => {
@@ -572,7 +618,11 @@ fn run(cli: Cli) -> Result<()> {
                 Commands::PresetSet { id, file } => {
                     let preset = read_line_preset(file, *id)?;
                     dev.v2_set_preset(&preset, max_payload(&cli))?;
-                    println!("已写入预设 {id}（{} 段，masterGain {:.1} dB）", preset.bands.len(), preset.master_gain);
+                    println!(
+                        "已写入预设 {id}（{} 段，masterGain {:.1} dB）",
+                        preset.bands.len(),
+                        preset.master_gain
+                    );
                     Ok(())
                 }
                 Commands::PresetChildren { id } => {
@@ -583,18 +633,29 @@ fn run(cli: Cli) -> Result<()> {
                     );
                     Ok(())
                 }
-                Commands::PresetSelect { id, active, children } => {
+                Commands::PresetSelect {
+                    id,
+                    active,
+                    children,
+                } => {
                     if let Some(list) = children {
                         let ids: Result<Vec<u16>> = list
                             .split(',')
                             .filter(|s| !s.trim().is_empty())
-                            .map(|s| s.trim().parse::<u16>().map_err(|_| Error::Invalid(format!("bad child id `{s}`"))))
+                            .map(|s| {
+                                s.trim()
+                                    .parse::<u16>()
+                                    .map_err(|_| Error::Invalid(format!("bad child id `{s}`")))
+                            })
                             .collect();
                         let ids = ids?;
                         dev.v2_set_children(*id, &ids, *active, max_payload(&cli))?;
                         println!("已写入预设 {id} 子预设列表 {ids:?}，active={active}");
                     } else {
-                        dev.send_set(cmd::PEQ_PRESET_CHILDREN, &protocol::v2_set_children_active_payload(*id, *active))?;
+                        dev.send_set(
+                            cmd::PEQ_PRESET_CHILDREN,
+                            &protocol::v2_set_children_active_payload(*id, *active),
+                        )?;
                         println!("已设置预设 {id} activeChildIndex={active}");
                     }
                     Ok(())
@@ -612,7 +673,9 @@ fn run(cli: Cli) -> Result<()> {
                             println!("响应负载 ({} bytes): {}", resp.len(), protocol::hex(&resp));
                             if let Ok(s) = std::str::from_utf8(&resp) {
                                 let t = s.trim_matches(|c: char| c == '\0' || c.is_whitespace());
-                                if !t.is_empty() && t.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+                                if !t.is_empty()
+                                    && t.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+                                {
                                     println!("文本: {t}");
                                 }
                             }

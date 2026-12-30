@@ -302,8 +302,7 @@ pub fn parse_frame(buf: &[u8]) -> Option<ParsedFrame<'_>> {
 
 /// Count bytes until a plausible frame start (`0xBB 0x0B` or `0xAA 0x0A`).
 pub fn find_frame_start(buf: &[u8]) -> Option<usize> {
-    buf.iter()
-        .position(|b| *b == HEAD_GET || *b == HEAD_SET)
+    buf.iter().position(|b| *b == HEAD_GET || *b == HEAD_SET)
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -462,7 +461,13 @@ pub struct PeqBand {
 }
 
 impl PeqBand {
-    pub fn new(position: u8, frequency: f64, gain: f64, q_value: f64, filter_type: FilterType) -> Self {
+    pub fn new(
+        position: u8,
+        frequency: f64,
+        gain: f64,
+        q_value: f64,
+        filter_type: FilterType,
+    ) -> Self {
         Self {
             position,
             frequency,
@@ -499,7 +504,10 @@ pub struct ChildrenInfo {
 
 fn validate_band_legacy(band: &PeqBand) -> Result<()> {
     if !(-12.0..=12.0).contains(&band.gain) {
-        return Err(Error::Invalid(format!("band gain {} out of range -12..12", band.gain)));
+        return Err(Error::Invalid(format!(
+            "band gain {} out of range -12..12",
+            band.gain
+        )));
     }
     if !(20.0..=20_000.0).contains(&band.frequency) {
         return Err(Error::Invalid(format!(
@@ -508,7 +516,10 @@ fn validate_band_legacy(band: &PeqBand) -> Result<()> {
         )));
     }
     if !(0.25..=8.0).contains(&band.q_value) {
-        return Err(Error::Invalid(format!("band Q {} out of range 0.25..8", band.q_value)));
+        return Err(Error::Invalid(format!(
+            "band Q {} out of range 0.25..8",
+            band.q_value
+        )));
     }
     Ok(())
 }
@@ -627,7 +638,9 @@ pub const V2_MAX_PRESET_IDS: usize = 27;
 
 fn validate_gain(gain_db: f64) -> Result<()> {
     if !(-12.0..=12.0).contains(&gain_db) {
-        return Err(Error::Invalid(format!("gain {gain_db} dB out of range -12..12")));
+        return Err(Error::Invalid(format!(
+            "gain {gain_db} dB out of range -12..12"
+        )));
     }
     Ok(())
 }
@@ -647,7 +660,10 @@ fn validate_band_v2(band: &PeqBand, total_band_count: u8) -> Result<()> {
         )));
     }
     if !(0.25..=8.0).contains(&band.q_value) {
-        return Err(Error::Invalid(format!("band Q {} out of range 0.25..8", band.q_value)));
+        return Err(Error::Invalid(format!(
+            "band Q {} out of range 0.25..8",
+            band.q_value
+        )));
     }
     if band.filter_type as u8 > 5 {
         return Err(Error::Invalid(format!(
@@ -845,7 +861,10 @@ pub fn v2_parse_preset_params(payload: &[u8], expected_id: u16) -> Result<PeqPre
     let mut bands = Vec::with_capacity(rest / V2_BAND_BYTES);
     for i in 0..(rest / V2_BAND_BYTES) {
         let off = 5 + i * V2_BAND_BYTES;
-        bands.push(decode_v2_band(&payload[off..off + V2_BAND_BYTES], total_band_count)?);
+        bands.push(decode_v2_band(
+            &payload[off..off + V2_BAND_BYTES],
+            total_band_count,
+        )?);
     }
     Ok(PeqPreset {
         preset_id,
@@ -949,9 +968,7 @@ pub fn v2_parse_children(payload: &[u8], expected_id: Option<u16>) -> Result<Chi
         ));
     }
     if (rest / 2) as u16 > total_child_count || (rest == 0 && total_child_count != 0) {
-        return Err(Error::Protocol(
-            "PEQ V2 children count mismatch".into(),
-        ));
+        return Err(Error::Protocol("PEQ V2 children count mismatch".into()));
     }
     let mut child_ids = Vec::with_capacity(rest / 2);
     for i in 0..rest / 2 {
@@ -1130,7 +1147,13 @@ mod tests {
     fn v2_preset_roundtrip_and_chunking() {
         let mut bands = Vec::new();
         for i in 0..10u8 {
-            bands.push(PeqBand::new(i, 31.25 * (2.0f64).powf(i as f64), -(i as f64), 1.41, FilterType::Peak));
+            bands.push(PeqBand::new(
+                i,
+                31.25 * (2.0f64).powf(i as f64),
+                -(i as f64),
+                1.41,
+                FilterType::Peak,
+            ));
         }
         let preset = PeqPreset {
             preset_id: 2,

@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
+mod custom_eq;
 mod desk;
 mod eq_curve;
 mod pages;
 mod remote;
+mod studio;
 mod theme;
 mod wallpaper;
 
@@ -43,7 +45,12 @@ fn profile_path() -> Option<PathBuf> {
         }
     }
     let next = eframe::storage_dir(APP_ID)?.join("app.ron");
-    for id in ["FIIO Control Studio 2.2.1", LEGACY_APP_ID] {
+    for id in [
+        "FIIO Control Studio 2.3.0",
+        "FIIO Control Studio 2.2.2",
+        "FIIO Control Studio 2.2.1",
+        LEGACY_APP_ID,
+    ] {
         if next.exists() {
             break;
         }

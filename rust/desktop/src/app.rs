@@ -76,6 +76,8 @@ type Prefs = (
 );
 type Completion = Box<dyn FnOnce(&mut StudioApp) + Send>;
 pub struct StudioApp {
+    pub lab: crate::studio::Lab,
+    pub skip: bool,
     pub wallpaper: crate::wallpaper::Wallpaper,
     pub busy: Option<mpsc::Receiver<Completion>>,
     pub k17: bool,
@@ -153,6 +155,8 @@ impl StudioApp {
             load_texture(ctx, "hero_k17_r2r", include_bytes!("../assets/k17_r2r.png"));
 
         let mut app = Self {
+            lab: Default::default(),
+            skip: false,
             wallpaper: Default::default(),
             busy: None,
             k17: true,
@@ -219,6 +223,18 @@ impl StudioApp {
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
         if let Some(store) = cc.storage {
+            if let Some(p) = store
+                .get_string("prefs23")
+                .and_then(|v| serde_json::from_str(&v).ok())
+            {
+                app.remote.prefs = p
+            }
+            if let Some(curves) = store
+                .get_string("curves23")
+                .and_then(|v| serde_json::from_str(&v).ok())
+            {
+                app.lab.curves = curves
+            }
             if let Some(addr) = store.get_string("k17_ip") {
                 app.remote.ip = addr
             }
@@ -262,6 +278,10 @@ impl StudioApp {
                 "presets" | "preset" => Page::Presets,
                 "autoeq" | "auto-eq" => Page::AutoEq,
                 "settings" | "setting" => Page::Settings,
+                "local" => {
+                    app.lab.local = true;
+                    Page::AutoEq
+                }
                 "lan" => Page::Remote,
                 _ => Page::Dashboard,
             };
@@ -270,6 +290,9 @@ impl StudioApp {
     }
 
     pub fn set_toast(&mut self, text: impl Into<String>, kind: ToastKind) {
+        if self.remote.prefs.seconds == 0 && !matches!(kind, ToastKind::Error) {
+            return;
+        }
         self.toast = Some(Toast {
             text: text.into(),
             kind,
@@ -577,18 +600,38 @@ impl StudioApp {
             return;
         }
         self.ae_busy = true;
+        self.lab.clear_result();
         self.ae_error = None;
         self.ae_result = None;
         let name = self.ae_name.clone();
         let source = self.ae_source.clone();
         let rig = self.ae_rig.clone();
         let target = self.ae_target.clone();
+        let shelves = self.remote.prefs.shelves;
+        let tuning = self.lab.tuning;
+        let (measurement, file_target) = self.lab.imported_data();
         let (tx, rx) = mpsc::channel::<std::result::Result<AutoEqResponse, String>>();
         self.ae_rx = Some(rx);
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
-            let req = AutoEqRequest::new(&name, &source, &rig, &target);
-            let res = autoeq::equalize(&req).map_err(|e| e.to_string());
+            let mut req = AutoEqRequest::new(&name, &source, &rig, &target);
+            if shelves {
+                req.parametric_eq_config = "8_PEAKING_WITH_SHELVES".into()
+            }
+            req.response.fr_fields = [
+                "frequency",
+                "raw",
+                "target",
+                "equalized_raw",
+                "equalization",
+            ]
+            .map(str::to_string)
+            .to_vec();
+            req.response.fr_f_step = 1.02;
+            req.tuning = crate::studio::request_tuning(tuning);
+            let res =
+                autoeq::equalize_with_curves(&req, measurement.as_ref(), file_target.as_ref())
+                    .map_err(|e| e.to_string());
             let _ = tx.send(res);
             ctx2.request_repaint();
         });
@@ -610,9 +653,19 @@ impl StudioApp {
             self.ae_busy = false;
             match r {
                 Ok(resp) => {
+                    if !self.lab.accept_curves(&resp.fr) {
+                        self.ae_error = Some(
+                            "接口未返回完整的真实频率、测量和目标数组；未生成可导入的草稿".into(),
+                        );
+                        self.set_toast("AutoEQ 返回曲线不完整", ToastKind::Error);
+                        return;
+                    }
+                    self.lab.draft = resp.to_preset(self.ae_preset_id).bands;
+                    let count = self.lab.draft.len();
+                    self.lab.changed = false;
                     self.ae_result = Some(resp);
                     self.ae_error = None;
-                    self.set_toast("AutoEQ 已生成 10 段 PEQ", ToastKind::Ok);
+                    self.set_toast(format!("AutoEQ 已生成 {count} 段 PEQ"), ToastKind::Ok);
                 }
                 Err(e) => {
                     self.ae_error = Some(e.clone());
@@ -626,12 +679,19 @@ impl StudioApp {
         let Some(resp) = self.ae_result.clone() else {
             return;
         };
-        let mut bands = resp.to_preset(self.ae_preset_id).bands;
+        let mut bands = if self.lab.draft.is_empty() {
+            resp.to_preset(self.ae_preset_id).bands
+        } else {
+            self.lab.draft.clone()
+        };
+        let mut limited = 0;
         if self.k17 {
             for b in &mut bands {
+                let original = (b.frequency, b.gain, b.q_value);
                 b.q_value = b.q_value.clamp(0.4, 128.);
                 b.gain = b.gain.clamp(-24., 12.);
-                b.frequency = b.frequency.clamp(20., 20000.);
+                b.frequency = b.frequency.clamp(19.7, 20600.);
+                limited += usize::from(original != (b.frequency, b.gain, b.q_value));
             }
         } else if bands.len() != self.peq_count as usize {
             self.set_toast("设备段数不匹配", ToastKind::Error);
@@ -641,7 +701,14 @@ impl StudioApp {
         self.bands_dirty = true;
         self.page = Page::Equalizer;
         self.selected_band = None;
-        self.set_toast("已导入草稿，前级增益请另行调整", ToastKind::Info);
+        if limited == 0 {
+            self.set_toast("已导入本地草稿，未写设备；前级请另行调整", ToastKind::Info);
+        } else {
+            self.set_toast(
+                format!("已导入草稿，{limited} 段按 K17 范围限幅，未写设备"),
+                ToastKind::Info,
+            );
+        }
     }
 
     pub fn background(&mut self, job: impl FnOnce() -> Completion + Send + 'static) {
@@ -763,55 +830,75 @@ impl StudioApp {
         let (title, subtitle) = match self.page {
             Page::Remote => ("网络遥控", "电脑通过局域网直连 K17 · PEQ 使用独立串口"),
             Page::Dashboard => ("设备总览", "FIIO 设备状态、核心参数与快捷控制"),
+            Page::Equalizer if self.k17 => (
+                "自定义 EQ",
+                "点击频点定位频段，拖动调节频率与增益。保存后写入设备。",
+            ),
             Page::Equalizer => ("均衡器 PEQ", "拖动频点编辑草稿，确认后写入"),
             Page::Presets => ("预设管理", "选择均衡器，管理设备预设"),
-            Page::AutoEq => ("AutoEQ 调音", "根据耳机测量数据生成 10 段 PEQ"),
+            Page::AutoEq => (
+                "自动 EQ",
+                "选择耳机与目标曲线，调整参数后自动计算。导入草稿后可保存至设备。",
+            ),
             Page::Settings => ("连接与设置", "传输方式、串口参数与关于信息"),
         };
 
         ui.add_space(8.0);
         let mut do_refresh = false;
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.add_space(2.0);
-                ui.label(RichText::new(title).size(25.0).strong().color(TEXT));
-                ui.label(RichText::new(subtitle).size(12.0).color(MUTED));
+        // Reserve action space by measured chip width; don't let a long subtitle
+        // (or the status row) push refresh outside the window at higher DPI.
+        let (status_text, status_color) = match self.backend {
+            BackendKind::Mock => ("模拟设备", AMBER),
+            _ if self.page == Page::Remote => ("局域网", BLUE),
+            _ if self.busy.is_some() => ("读取 / 校验中", AMBER),
+            _ if self.online => ("设备在线", GREEN),
+            _ => ("离线", AMBER),
+        };
+        let title_block = |ui: &mut egui::Ui| {
+            ui.label(RichText::new(title).size(25.).strong().color(TEXT));
+            ui.add(egui::Label::new(RichText::new(subtitle).size(12.).color(MUTED)).wrap());
+        };
+        let firmware = format!("FW {}", self.firmware);
+        let mut chip_texts = vec![self.product.as_str(), status_text];
+        if !self.k17 {
+            chip_texts.push(&firmware);
+        }
+        let action_w = chip_texts
+            .into_iter()
+            .map(|text| {
+                ui.painter()
+                    .layout_no_wrap(text.to_owned(), FontId::proportional(11.5), TEXT)
+                    .size()
+                    .x
+                    + 16.
+                    + ui.spacing().item_spacing.x
+            })
+            .sum::<f32>()
+            + 105.;
+        let mut actions = |ui: &mut egui::Ui| {
+            chip(ui, &self.product, RED2);
+            if !self.k17 {
+                chip(ui, &firmware, TEXT2);
+            }
+            chip(ui, status_text, status_color);
+            if ui.add(ghost_button("刷新")).clicked() {
+                do_refresh = true;
+            }
+        };
+        let available = ui.available_width();
+        if available - action_w < 450. {
+            title_block(ui);
+            ui.horizontal_wrapped(&mut actions);
+        } else {
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(available - action_w - ui.spacing().item_spacing.x, 0.),
+                    Layout::top_down(Align::Min),
+                    title_block,
+                );
+                ui.horizontal_wrapped(&mut actions);
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(ghost_button("刷新")).clicked() {
-                    do_refresh = true;
-                }
-                ui.add_space(4.0);
-                match self.backend {
-                    BackendKind::Real => chip(
-                        ui,
-                        if self.page == Page::Remote {
-                            "局域网"
-                        } else if self.busy.is_some() {
-                            "读取 / 校验中"
-                        } else if self.online {
-                            "设备在线"
-                        } else {
-                            "离线"
-                        },
-                        if self.page == Page::Remote {
-                            BLUE
-                        } else if self.online {
-                            GREEN
-                        } else {
-                            AMBER
-                        },
-                    ),
-                    BackendKind::Mock => chip(ui, "模拟设备", AMBER),
-                }
-                ui.add_space(2.0);
-                if !self.k17 {
-                    chip(ui, &format!("FW {}", self.firmware), TEXT2);
-                }
-                ui.add_space(2.0);
-                chip(ui, &self.product, RED2);
-            });
-        });
+        }
         if do_refresh && self.page == Page::Remote {
             if self.backend != BackendKind::Mock {
                 self.remote.refresh(ctx)
@@ -828,6 +915,7 @@ impl StudioApp {
         ui.add_space(10.0);
 
         egui::ScrollArea::vertical()
+            .id_salt(format!("page-{}", self.page as u8))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -894,6 +982,12 @@ impl eframe::App for StudioApp {
             if let Ok(wall) = serde_json::to_string(&self.wallpaper) {
                 storage.set_string("wall21", wall)
             }
+            if let Ok(v) = serde_json::to_string(&self.remote.prefs) {
+                storage.set_string("prefs23", v)
+            }
+            if let Ok(v) = serde_json::to_string(&self.lab.curves) {
+                storage.set_string("curves23", v)
+            }
             storage.set_string("k17_ip", self.remote.ip.clone());
             let data: Prefs = (
                 self.page,
@@ -941,7 +1035,13 @@ impl eframe::App for StudioApp {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
         if let Some(t) = &self.toast {
-            if t.at.elapsed().as_secs_f32() > 4.5 {
+            if t.at.elapsed().as_secs_f32()
+                > if matches!(t.kind, ToastKind::Error) {
+                    5.0
+                } else {
+                    self.remote.prefs.seconds as f32
+                }
+            {
                 self.toast = None;
             } else {
                 ctx.request_repaint_after(Duration::from_millis(250));

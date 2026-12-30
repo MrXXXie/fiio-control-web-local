@@ -511,7 +511,7 @@ pub fn dashboard(app: &mut StudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
 
 pub fn equalizer(app: &mut StudioApp, ui: &mut egui::Ui) {
     if app.k17 {
-        app.editor(ui)
+        return app.editor(ui);
     } else {
         let mut toggle_now: Option<bool> = None;
         let mut apply_gain = false;
@@ -941,194 +941,46 @@ pub fn autoeq(app: &mut StudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let mut start = false;
     let mut apply = false;
 
-    card().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(title("AutoEQ 自动调音"));
-        ui.add_space(2.0);
-        ui.label(label(
-            "输入耳机测量数据与目标曲线，调用公开 AutoEq API 生成 10 段参数 PEQ，可导入均衡器草稿。",
-        ));
-        ui.add_space(12.0);
-        egui::Grid::new("autoeq_form")
-            .num_columns(2)
-            .spacing([14.0, 10.0])
-            .show(ui, |ui| {
-                ui.label(RichText::new("耳机 / 耳塞").size(12.0).color(MUTED));
-                ui.add(egui::TextEdit::singleline(&mut app.ae_name).desired_width(360.0));
-                ui.end_row();
-
-                ui.label(RichText::new("测量来源").size(12.0).color(MUTED));
-                ui.add(egui::TextEdit::singleline(&mut app.ae_source).desired_width(360.0));
-                ui.end_row();
-
-                ui.label(RichText::new("测量夹具 Rig").size(12.0).color(MUTED));
-                ui.add(egui::TextEdit::singleline(&mut app.ae_rig).desired_width(360.0));
-                ui.end_row();
-
-                ui.label(RichText::new("目标曲线").size(12.0).color(MUTED));
-                ui.add(egui::TextEdit::singleline(&mut app.ae_target).desired_width(360.0));
-                ui.end_row();
-
-                if !app.k17{ui.label(RichText::new("写入预设号").size(12.0).color(MUTED));
-                ui.add(DragValue::new(&mut app.ae_preset_id).speed(1.0).range(0..=99));}
-                ui.end_row();
-            });
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(!app.ae_busy, |ui| {
-                if ui.add(primary_button("生成 10 段 PEQ")).clicked() {
-                    start = true;
-                }
-            });
-            if app.ae_busy {
-                ui.spinner();
-                ui.label(RichText::new("正在请求 AutoEq…").size(12.0).color(AMBER));
-            } else {
-                ui.label(
-                    RichText::new("公开 API：https://autoeq.app/equalize")
-                        .size(11.0)
-                        .color(DIM),
-                );
-            }
-        });
-        if let Some(err) = &app.ae_error {
-            ui.add_space(8.0);
-            ui.label(RichText::new(format!("错误：{err}")).size(12.0).color(RED2));
-        }
-    });
-
-    ui.add_space(14.0);
-
-    if let Some(resp) = app.ae_result.clone() {
-        let preset = resp.to_preset(app.ae_preset_id);
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(title("生成结果"));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(primary_button("导入均衡器草稿")).clicked() {
-                        apply = true;
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                chip(ui, &format!("FS {} Hz", resp.parametric_eq.fs), TEXT2);
+    app.catalog_ui(ui, &mut start);
+    if let Some(error) = &app.ae_error {
+        ui.colored_label(RED2, error);
+    }
+    if !app.lab.local {
+        if let Some(resp) = &app.ae_result {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(title("频点参数"));
+                chip(ui, &format!("{} Hz", resp.parametric_eq.fs), TEXT2);
                 chip(
                     ui,
-                    &format!("Preamp {:+.2} dB", resp.parametric_eq.preamp),
+                    &format!("建议前级 {:+.2} dB", resp.parametric_eq.preamp),
                     RED2,
                 );
-                chip(ui, &format!("{} 段", preset.bands.len()), BLUE);
+                if app.lab.changed {
+                    ui.label(label("已微调 · 前级为原建议值"));
+                }
+                apply = ui.add(primary_button("导入均衡器草稿")).clicked();
             });
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new("频率响应预览（按结果频段计算）")
-                    .size(11.0)
-                    .color(MUTED),
-            );
-            ui.add_space(4.0);
-            let mut sel = None;
-            let mut drag = None;
-            let mut preview = if preset.bands.is_empty() {
-                flat_preview()
-            } else {
-                preset.bands.clone()
-            };
-            let _ = eq_curve::draw(
+            ui.add_space(8.);
+            crate::custom_eq::channels(
                 ui,
-                &mut preview,
-                &mut sel,
-                &mut drag,
-                preset.master_gain,
-                210.0,
+                &mut app.lab.draft,
+                &mut app.lab.selected,
+                &mut app.lab.changed,
+                268.,
+                false,
             );
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.add_sized(
-                    [34.0, 16.0],
-                    egui::Label::new(RichText::new("#").size(10.5).color(DIM)),
-                );
-                ui.add_sized(
-                    [110.0, 16.0],
-                    egui::Label::new(RichText::new("频率").size(10.5).color(DIM)),
-                );
-                ui.add_sized(
-                    [100.0, 16.0],
-                    egui::Label::new(RichText::new("增益").size(10.5).color(DIM)),
-                );
-                ui.add_sized(
-                    [80.0, 16.0],
-                    egui::Label::new(RichText::new("Q 值").size(10.5).color(DIM)),
-                );
-                ui.label(RichText::new("类型").size(10.5).color(DIM));
-            });
-            for (i, b) in preset.bands.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add_sized(
-                        [34.0, 18.0],
-                        egui::Label::new(
-                            RichText::new(format!("{:02}", i + 1))
-                                .size(11.5)
-                                .color(MUTED),
-                        ),
-                    );
-                    ui.add_sized(
-                        [110.0, 18.0],
-                        egui::Label::new(
-                            RichText::new(format!("{:.0} Hz", b.frequency))
-                                .size(12.0)
-                                .color(TEXT2),
-                        ),
-                    );
-                    ui.add_sized(
-                        [100.0, 18.0],
-                        egui::Label::new(
-                            RichText::new(format!("{:+.1} dB", b.gain))
-                                .size(12.0)
-                                .color(TEXT2),
-                        ),
-                    );
-                    ui.add_sized(
-                        [80.0, 18.0],
-                        egui::Label::new(
-                            RichText::new(format!("Q {:.2}", b.q_value))
-                                .size(12.0)
-                                .color(TEXT2),
-                        ),
-                    );
-                    ui.label(
-                        RichText::new(b.filter_type.as_str())
-                            .size(12.0)
-                            .color(MUTED),
-                    );
-                });
-            }
-        });
+        }
     }
-
     if start {
-        app.start_autoeq(ctx);
+        app.start_autoeq(ctx)
     }
     if apply {
-        app.apply_autoeq();
+        app.apply_autoeq()
     }
 }
-
-fn flat_preview() -> Vec<PeqBand> {
-    let mut v = Vec::new();
-    for i in 0..10u8 {
-        let f = 31.25 * 2f64.powi(i as i32);
-        v.push(PeqBand::new(i, f, 0.0, 1.41, FilterType::Peak));
-    }
-    v
-}
-
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
 
 pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui) {
+    app.preferences_ui(ui);
     card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(title("外观与设备维护"));

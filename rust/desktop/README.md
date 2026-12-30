@@ -1,8 +1,25 @@
-# FiiO Control Studio 2.2.2 — Rust desktop
+# FiiO Control Studio 2.3.1 · Windows x64 预发行候选
 
-Windows x64 非官方原生桌面控制台。请见仓库根 README.md；发行 ZIP 已包含面向最终用户的完整说明。
+本项目是面向 FiiO K17 的非官方 Rust 桌面控制软件。自定义 PEQ 走 RS232/CH343 串口，网络状态与控制通过本机直接连接 K17 的 TCP 12100。无需手机或 ADB。它不是飞傲的官方软件，也不包含官网前端或设备照片。
 
-构建：在此目录运行 cargo build --release --locked。测试：cargo test --release --locked。协议库为相邻 ../protocol；不依赖任何旧 Web 工程、ADB、用户本地路径。
-包装脚本位于 packaging/，制作分发包时将 Setup.ps1、Install.bat、Uninstall.bat、根 README.md 和构建 EXE 放于同一目录，生成五个负载的 SHA256SUMS.txt。ZIP 外部另存 ZIP SHA256。
+## 均衡器
 
-可以执行 packaging/Build-Package.ps1 -Exe <编译好的 EXE 路径> -OutputDirectory <新输出目录> 生成可校验 ZIP。脚本不执行安装。
+- 自定义 PEQ：上方为对数频率响应，点击或拖动控制点与下方 1–31 段横向竖推子联动。可编辑 P / LS / HS、增益（−24 至 +12 dB）、频率与 Q。曲线预览及修改草稿不会直接覆盖设备。只有合法自定义槽、读到硬件基线并明确执行保存时才能写入；必须以回读核验。预设名称在本地管理。
+- AutoEQ：搜索耳机、测量来源/夹具和目标曲线，显示或隐藏各条曲线，调整参数、计算、微调及导入自定义草稿。目录与目标模板离线可用，在线运算使用 AutoEq 公共服务，不是飞傲私有云。首次使用自定义测量/目标文件前注意界面中的网络说明；不要发送敏感测量。没有可靠的当前设备回读时不要把预览当成设备实况。
+- 公开构建从固定的 [AutoEq](https://github.com/jaakkopasanen/AutoEq/tree/7ae0f56d53074872b028649617a22bbb4232feb7) MIT 源重建 6,033 个型号、8,840 项可用的来源/夹具选项和 11 条目标模板。只含路由元数据与目标预览，不分发第三方耳机原始频响、Salt 或 Poweramp 的预设库。仍可选择用户自有的兼容 TSV 目录；导入数量取决于本机文件，并非安装包自带 13,033 个预设。
+- 仍提供预设缩略图、目标音量输入/滑块、可记忆的确认设置、局域网播放与多媒体状态、桌面小组件和手动固件维护入口。是否支持某项硬件写入以已验证的型号、协议和读回为准。不宣称非空 NAS 增删、真实出声或硬件 PEQ 写入已经验收。
+
+## 安装、回退与信任范围
+
+使用 Windows x64（Microsoft Visual C++ 2015–2022 x64 运行库）。从[本项目 Releases](https://github.com/MrXXXie/fiio-control-web-local/releases) 下载 ZIP，核对同名 .sha256，再解压。公开构建不预设个人设备 IP 或目录；在设置中填写自己的 K17 地址。2.3.1 使用独立安装目录和快捷方式，保留原 2.3.0 供回退。不要删除原配置。
+
+官方发布流程在构建机器上用既有 **FIIO Control Studio Local Build** 证书签署 EXE 和 Setup.ps1，指纹 **051B1A478A06DB1900E1DBD40F3879935F9126EB**。该证书仅代表本地构建者，不是 Windows 普遍信任的商业发行证书、不是飞傲签名。本流程未请求外部可信时间戳。没有该本地信任关系的电脑可能报告签名不受信、出现 SmartScreen 提示或拒绝脚本安装。**不要降低系统安全策略，也不要导入不明证书。**
+
+已由维护者核对签名并信任该身份的电脑可用 `powershell -NoProfile -File .\Setup.ps1 Verify` 逐项核对包内哈希和两份签名，然后运行 Install.bat 创建当前用户快捷方式。若不信任，使用公开源自行验证、构建并按自己的发布策略签名；不要用跳过签名验证作为安装方法。
+
+## 从源码构建
+
+- 桌面工程位于 `rust/desktop`，协议库位于 `rust/protocol`。在 Windows 使用稳定 Rust MSVC 工具链及 Windows SDK。
+- `rust/desktop/packaging/Build-Public.ps1` 运行锁定依赖的 release 构建和两套测试，并重映射本机编译路径。运行 `cargo fmt --check` 检查格式。
+- [数据来源与再生成](../../docs/autoeq-data.md)。产品图沿用上一版公开源码中的原创示意图。
+- GitHub 上的旧版本保留。本版本不覆盖旧标签或历史分支。见 [版本记录](../../docs/release-v2.3.1.md)。

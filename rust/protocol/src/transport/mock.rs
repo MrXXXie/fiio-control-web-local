@@ -112,7 +112,9 @@ impl MockState {
             cmd::GLOBAL_GAIN => Ok(encode_be((self.global_gain * 10.0).round() as i64, 2)),
             cmd::PEQ_PARAMS => {
                 if payload.is_empty() {
-                    return Err(Error::Invalid("PEQ_PARAMS GET requires a band index".into()));
+                    return Err(Error::Invalid(
+                        "PEQ_PARAMS GET requires a band index".into(),
+                    ));
                 }
                 let idx = payload[0] as usize;
                 match self.bands.get(idx) {
@@ -131,7 +133,9 @@ impl MockState {
             }
             cmd::PEQ_PRESET_PARAMS => {
                 if payload.len() < 2 {
-                    return Err(Error::Invalid("PEQ_PRESET_PARAMS GET requires a preset id".into()));
+                    return Err(Error::Invalid(
+                        "PEQ_PRESET_PARAMS GET requires a preset id".into(),
+                    ));
                 }
                 let id = read_u16(&payload[0..2]);
                 let preset = self
@@ -149,7 +153,9 @@ impl MockState {
             }
             cmd::PEQ_PRESET_CHILDREN => {
                 if payload.len() < 2 {
-                    return Err(Error::Invalid("PEQ_PRESET_CHILDREN GET requires a preset id".into()));
+                    return Err(Error::Invalid(
+                        "PEQ_PRESET_CHILDREN GET requires a preset id".into(),
+                    ));
                 }
                 let id = read_u16(&payload[0..2]);
                 let (children, active) = self
@@ -193,7 +199,10 @@ impl MockState {
                 let band = decode_band_payload(payload)?;
                 let idx = band.position as usize;
                 if idx >= self.bands.len() {
-                    self.bands.resize(idx + 1, PeqBand::new(0, 1000.0, 0.0, 1.41, FilterType::Peak));
+                    self.bands.resize(
+                        idx + 1,
+                        PeqBand::new(0, 1000.0, 0.0, 1.41, FilterType::Peak),
+                    );
                 }
                 self.bands[idx] = band;
             }
@@ -221,7 +230,9 @@ impl MockState {
                 let total = payload[4];
                 let rest = payload.len() - 5;
                 if rest % V2_BAND_BYTES != 0 {
-                    return Err(Error::Invalid("PEQ_PRESET_PARAMS band data misaligned".into()));
+                    return Err(Error::Invalid(
+                        "PEQ_PRESET_PARAMS band data misaligned".into(),
+                    ));
                 }
                 let entry = self.v2_presets.entry(id).or_insert_with(|| PeqPreset {
                     preset_id: id,
@@ -250,7 +261,10 @@ impl MockState {
                 if payload.len() == 3 {
                     let id = read_u16(&payload[0..2]);
                     let active = payload[2];
-                    self.v2_children.entry(id).or_insert_with(|| (Vec::new(), 255)).1 = active;
+                    self.v2_children
+                        .entry(id)
+                        .or_insert_with(|| (Vec::new(), 255))
+                        .1 = active;
                 } else if payload.len() >= 5 {
                     let id = read_u16(&payload[0..2]);
                     let count = read_u16(&payload[2..4]) as usize;
@@ -262,10 +276,19 @@ impl MockState {
                         children.push(read_u16(&payload[off..off + 2]));
                     }
                     if children.len() >= count {
-                        self.v2_children.entry(id).or_insert_with(|| (Vec::new(), 255)).0 = children;
-                        self.v2_children.entry(id).or_insert_with(|| (Vec::new(), 255)).1 = active;
+                        self.v2_children
+                            .entry(id)
+                            .or_insert_with(|| (Vec::new(), 255))
+                            .0 = children;
+                        self.v2_children
+                            .entry(id)
+                            .or_insert_with(|| (Vec::new(), 255))
+                            .1 = active;
                     } else {
-                        let entry = self.v2_children.entry(id).or_insert_with(|| (Vec::new(), 255));
+                        let entry = self
+                            .v2_children
+                            .entry(id)
+                            .or_insert_with(|| (Vec::new(), 255));
                         entry.0.extend(children);
                         entry.1 = active;
                     }

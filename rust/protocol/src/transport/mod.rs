@@ -22,7 +22,9 @@ pub mod hid {
     }
 
     pub fn list_hid() -> Result<Vec<HidDeviceInfo>> {
-        Err(Error::Unsupported("HID is only supported on Windows".into()))
+        Err(Error::Unsupported(
+            "HID is only supported on Windows".into(),
+        ))
     }
 }
 
@@ -45,7 +47,10 @@ pub struct HidDeviceInfo {
     pub product: String,
     pub manufacturer: String,
     pub serial: String,
-    pub usage_page:u16, pub usage:u16, pub input_len:u16, pub output_len:u16,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub input_len: u16,
+    pub output_len: u16,
 }
 
 impl HidDeviceInfo {

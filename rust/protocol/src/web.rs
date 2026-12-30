@@ -30,8 +30,8 @@ struct BandsBody {
 }
 
 pub fn serve(mut dev: Device, bind: &str) -> Result<()> {
-    let listener = TcpListener::bind(bind)
-        .map_err(|e| Error::Transport(format!("bind {bind}: {e}")))?;
+    let listener =
+        TcpListener::bind(bind).map_err(|e| Error::Transport(format!("bind {bind}: {e}")))?;
     println!("FiiO Control Rust 本地控制面板: http://{bind}/");
     println!("仅监听本机/局域网；按 Ctrl+C 退出。");
     for stream in listener.incoming() {
@@ -111,7 +111,12 @@ fn route(stream: &mut TcpStream, dev: &mut Device, method: &str, path: &str, bod
     let path_only = path.split('?').next().unwrap_or(path);
     let result: Result<(u16, Value)> = match (method, path_only) {
         ("GET", "/") | ("GET", "/index.html") => {
-            respond_raw(stream, "200 OK", "text/html; charset=utf-8", INDEX_HTML.as_bytes());
+            respond_raw(
+                stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                INDEX_HTML.as_bytes(),
+            );
             return;
         }
         ("GET", "/api/info") => api_info(dev),
@@ -258,7 +263,10 @@ fn api_gain(dev: &mut Device, body: &[u8]) -> Result<(u16, Value)> {
 fn api_presets(dev: &mut Device) -> Result<(u16, Value)> {
     match dev.v2_preset_list() {
         Ok(ids) => Ok((200, json!({ "ok": true, "ids": ids }))),
-        Err(e) => Ok((200, json!({ "ok": true, "ids": [], "warning": e.to_string() }))),
+        Err(e) => Ok((
+            200,
+            json!({ "ok": true, "ids": [], "warning": e.to_string() }),
+        )),
     }
 }
 

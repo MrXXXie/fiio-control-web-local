@@ -1,6 +1,6 @@
 [package]
 name = "fiio-control-studio"
-version = "2.2.2"
+version = "2.3.1"
 edition = "2021"
 description = "FIIO Control Studio - native Rust desktop control center for FiiO devices"
 license = "MIT"
@@ -26,3 +26,5 @@ opt-level = 2
 lto = "thin"
 strip = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Controls_Dialogs"] }

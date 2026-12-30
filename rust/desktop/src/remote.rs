@@ -18,6 +18,9 @@ enum Panel {
 }
 pub struct Remote {
     pub ip: String,
+    pub prefs: crate::studio::Prefs,
+    target: u8,
+    skip: bool,
     panel: Panel,
     rx: Option<mpsc::Receiver<Reply>>,
     state: Option<Status>,
@@ -38,6 +41,9 @@ impl Default for Remote {
     fn default() -> Self {
         Self {
             ip: String::new(),
+            prefs: Default::default(),
+            target: 0,
+            skip: false,
             panel: Panel::Mode,
             rx: None,
             state: None,
@@ -90,7 +96,12 @@ impl Remote {
             self.fail("请输入局域网 IPv4 地址".into());
             return;
         };
-        if self.write_locked && matches!(op, Op::Step(_) | Op::Mode(_) | Op::Playback(_)) {
+        if self.write_locked
+            && matches!(
+                op,
+                Op::Step(_) | Op::Volume(_) | Op::Mode(_) | Op::Playback(_)
+            )
+        {
             return;
         }
         match op {
@@ -146,6 +157,7 @@ impl Remote {
             Ok(report) => {
                 self.warning = !report.verified;
                 self.message = report.note;
+                self.target = report.status.volume;
                 self.state = Some(report.status);
                 match op {
                     Some(Op::Track | Op::Playback(_)) => {
@@ -163,7 +175,10 @@ impl Remote {
                     Some(Op::Discover) => self.discovered = report.services,
                     _ => {}
                 }
-                if matches!(op, Some(Op::Mode(_) | Op::Step(_) | Op::Playback(_))) {
+                if matches!(
+                    op,
+                    Some(Op::Mode(_) | Op::Step(_) | Op::Volume(_) | Op::Playback(_))
+                ) {
                     self.write_locked = !report.verified;
                 } else if report.verified {
                     self.write_locked = false;
@@ -199,7 +214,7 @@ impl Remote {
                     .add_enabled(
                         !busy,
                         egui::TextEdit::singleline(&mut self.ip)
-                            .desired_width(136.).hint_text("K17 局域网 IP")
+                            .desired_width(136.)
                             .char_limit(15),
                     )
                     .changed()
@@ -271,7 +286,7 @@ impl Remote {
                                 && if step < 0 {
                                     status.volume > 0
                                 } else {
-                                    status.volume < status.max
+                                    status.volume < status.max.min(self.prefs.limit)
                                 };
                             if ui.add_enabled(allowed, ghost_button(text)).clicked() {
                                 self.request(&ctx, Op::Step(step))
@@ -279,11 +294,17 @@ impl Remote {
                         }
                     });
                     ui.add_space(10.);
-                    ui.add(
-                        egui::ProgressBar::new(status.volume as f32 / status.max.max(1) as f32)
-                            .fill(RED)
-                            .desired_height(5.),
-                    );
+                    let max=status.max.min(self.prefs.limit);
+                    ui.horizontal_wrapped(|ui|{
+                    ui.label(label("目标音量"));
+                    let width=if compact{112.}else{(ui.available_width()-295.).clamp(165.,510.)};
+                    ui.spacing_mut().slider_width=width;
+                    ui.add(egui::Slider::new(&mut self.target,0..=max).show_value(false));
+                    ui.add(egui::DragValue::new(&mut self.target).range(0..=max));
+                    if ui.add_enabled(!status.muted && !self.write_locked && self.target!=status.volume,primary_button("应用音量")).clicked(){self.request(&ctx,Op::Volume(self.target))}
+                    ui.label(label(&format!("上限 {max}")));
+                    });
+                    ui.label(label("拖动或输入数值，点击应用只发送一次。调高前请先确认响度。"));
                 });
                 ui.add_space(12.);
             }
@@ -433,19 +454,28 @@ impl Remote {
             ui.colored_label(AMBER, "操作结果未确认，写入已锁定。请先连接并读取。");
         }
         if let Some(Op::Mode(id)) = self.confirm {
+            if !self.prefs.ask[0] {
+                self.confirm = None;
+                self.request(&ctx, Op::Mode(id));
+                return;
+            }
             egui::Modal::new("mode-confirm".into()).show(&ctx, |ui| {
                 ui.set_max_width(340.);
                 ui.heading(format!("{} → {}", status.name(), MODES[id as usize - 1]));
                 ui.label("切换会中断当前音频，可能自动开始播放。");
+                ui.checkbox(&mut self.skip, "以后切换工作模式不再询问");
                 ui.horizontal(|ui| {
                     if ui.button("取消").clicked() {
-                        self.confirm = None
+                        self.confirm = None;
+                        self.skip = false;
                     }
                     if ui
                         .add_enabled(!busy && !self.write_locked, primary_button("确认切换"))
                         .clicked()
                     {
                         self.confirm = None;
+                        self.prefs.ask[0] = !self.skip;
+                        self.skip = false;
                         self.request(&ctx, Op::Mode(id))
                     }
                 });
@@ -524,4 +554,3 @@ mod tests {
         assert!(r.discovered.as_ref().unwrap().is_empty());
     }
 }
-

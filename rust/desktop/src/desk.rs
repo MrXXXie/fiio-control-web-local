@@ -3,10 +3,7 @@ use crate::{
     theme::*,
 };
 use eframe::egui::{self, Color32, RichText};
-use fiio_control_rs::{
-    k17::{self, K17},
-    transport::serial::SerialTransport,
-};
+use fiio_control_rs::{k17::K17, transport::serial::SerialTransport};
 #[derive(Clone, Copy)]
 pub enum Action {
     Read,
@@ -78,6 +75,9 @@ impl StudioApp {
                     a.last_product = a.product.clone();
                     a.peq_pre = slot.into();
                     a.peq_switch = slot != 17;
+                    a.lab
+                        .curves
+                        .insert(format!("{}:{slot}", a.serial_port), actual.clone());
                     a.original = actual.clone();
                     if let Some(i) = slot.checked_sub(7).filter(|v| *v < 10) {
                         if matches!(action, Action::Save) {
@@ -113,7 +113,7 @@ impl StudioApp {
             })
         });
     }
-    fn slot(&self, id: u8) -> String {
+    pub(crate) fn slot(&self, id: u8) -> String {
         match id {
             0..=6 => {
                 ["爵士", "摇滚", "节奏布鲁斯", "嘻哈", "流行", "舞曲", "古典"][id as usize].into()
@@ -138,7 +138,15 @@ impl StudioApp {
                     .show_ui(ui, |ui| {
                         for n in 0..=17 {
                             let label = self.slot(n);
-                            ui.selectable_value(&mut self.target, n, label);
+                            ui.horizontal(|ui| {
+                                let clicked =
+                                    ui.selectable_label(self.target == n, label).clicked();
+                                self.preview_slot(ui, n);
+                                if clicked {
+                                    self.target = n;
+                                    ui.close();
+                                }
+                            });
                         }
                     });
                 if ui
@@ -190,6 +198,7 @@ impl StudioApp {
                         self.names[i] = format!("自定义 {:02}", i + 1);
                     }
                     ui.label(format!("{} 段", self.counts[i]));
+                    self.preview_slot(ui, i as u8 + 7);
                     let n = i as u8 + 7;
                     if ui
                         .add_enabled(
@@ -209,35 +218,6 @@ impl StudioApp {
                 });
             }
         });
-    }
-    pub fn editor(&mut self, ui: &mut egui::Ui) {
-        self.selector(ui);
-        ui.add_space(10.);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(title("有效段数"));
-            let mut n = self.bands.len();
-            if ui.add(egui::Slider::new(&mut n, 1..=31)).changed() {
-                self.bands.truncate(n);
-                while self.bands.len() < n {
-                    self.bands.push(k17::flat(self.bands.len()))
-                }
-                self.selected_band = None;
-                self.bands_dirty = true;
-            }
-            if ui.button("平直草稿").clicked() {
-                self.bands = (0..n).map(k17::flat).collect();
-                self.bands_dirty = true
-            }
-            if ui
-                .add_enabled(self.can_save_k17(), primary_button("保存并回读"))
-                .clicked()
-            {
-                self.pending = Some(Action::Save)
-            }
-        });
-        ui.label(label(
-            "硬件固定 31 段，未使用段写为 0 dB。频率、增益和 Q 将就近匹配设备档位。",
-        ));
     }
     pub fn tiles(&mut self, ui: &mut egui::Ui) {
         self.selector(ui);
@@ -339,26 +319,59 @@ impl StudioApp {
             ),
             _ => "覆盖设备参数并回读。".into(),
         };
-        egui::Modal::new("confirm".into()).show(ctx, |ui| {
-            ui.set_max_width(410.);
-            ui.heading("确认设备操作");
-            ui.label(msg);
-            ui.horizontal(|ui| {
-                if ui.button("取消").clicked() {
-                    self.pending = None
-                }
-                if ui.add(primary_button("确认")).clicked() {
-                    self.pending = None;
-                    match action {
-                        Action::SaveSc => self.save_preset(),
-                        Action::ResetSc => self.reset_preset(),
-                        Action::WriteSc => self.write_bands(),
-                        Action::Control(i, v) => self.control(i, v),
-                        _ => self.serial_job(action),
+        let category = match action {
+            Action::Select(_) => 1,
+            Action::Read => 2,
+            Action::Save | Action::SaveSc | Action::WriteSc => 3,
+            Action::ResetSc => 4,
+            Action::Control(..) => 5,
+        };
+        let mut apply = !self.remote.prefs.ask[category]
+            || (matches!(action, Action::Read) && !self.bands_dirty);
+        if !apply {
+            egui::Modal::new("confirm".into()).show(ctx, |ui| {
+                ui.set_max_width(420.);
+                ui.heading("确认设备操作");
+                ui.label(msg);
+                ui.checkbox(&mut self.skip, "此类操作以后不再提示");
+                ui.horizontal(|ui| {
+                    if ui.button("取消").clicked() {
+                        self.pending = None;
+                        self.skip = false
                     }
-                }
+                    if ui.add(primary_button("确认")).clicked() {
+                        self.remote.prefs.ask[category] = !self.skip;
+                        self.skip = false;
+                        apply = true
+                    }
+                });
             });
-        });
+        }
+        if apply {
+            self.pending = None;
+            match action {
+                Action::SaveSc => self.save_preset(),
+                Action::ResetSc => self.reset_preset(),
+                Action::WriteSc => self.write_bands(),
+                Action::Control(i, v) => self.control(i, v),
+                _ => self.serial_job(action),
+            }
+        }
+    }
+    pub fn preview_slot(&self, ui: &mut egui::Ui, n: u8) {
+        if !self.remote.prefs.previews {
+            return;
+        }
+        if n == 17 {
+            ui.label(label("旁路"));
+            return;
+        }
+        if let Some(b) = self.lab.curves.get(&format!("{}:{n}", self.serial_port)) {
+            crate::studio::spark(ui, &crate::studio::samples(b), 140., 34., BLUE)
+                .on_hover_text("该串口最近一次回读的曲线");
+        } else {
+            ui.add_sized([140., 30.], egui::Label::new(label("尚未读取")));
+        }
     }
     pub fn control(&mut self, i: usize, v: u8) {
         let Some(d) = self.device.as_mut() else {

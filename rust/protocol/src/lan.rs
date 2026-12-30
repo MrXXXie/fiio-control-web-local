@@ -45,6 +45,7 @@ pub enum Op {
     Read,
     Mode(u8),
     Step(i8),
+    Volume(u8),
     Playback(Play),
     Track,
     Saved,
@@ -242,7 +243,7 @@ impl Session {
                 }
                 .into()
             }
-            Op::Mode(_) | Op::Step(_) | Op::Playback(_) => {
+            Op::Mode(_) | Op::Step(_) | Op::Volume(_) | Op::Playback(_) => {
                 require(
                     Some(before) == expected,
                     "设备状态已改变，未写入。请重新读取",
@@ -330,6 +331,14 @@ fn command(op: Op, mut want: Status) -> Result<(String, Status)> {
             want.mode = id;
             format!("0657000c{id:04X}")
         }
+        Op::Volume(vol) => {
+            require(
+                !want.muted && vol != want.volume && vol <= want.max && vol <= 120,
+                "目标音量无效或已静音",
+            )?;
+            want.volume = vol;
+            format!("0502000c{vol:04X}")
+        }
         Op::Step(delta @ (-1 | 1)) => {
             let vol = want
                 .volume
@@ -410,6 +419,14 @@ mod tests {
         }
     }
     #[test]
+    fn absolute_volume() {
+        assert_eq!(command(Op::Volume(36), USB).unwrap().0, "0502000c0024");
+        assert_eq!(command(Op::Volume(0), USB).unwrap().0, "0502000c0000");
+        assert!(command(Op::Volume(71), USB).is_err());
+        assert!(command(Op::Volume(21), USB).is_err());
+        assert!(command(Op::Volume(22), Status { muted: true, ..USB }).is_err());
+    }
+    #[test]
     fn guards() {
         for op in [
             Op::Step(0),
@@ -449,11 +466,14 @@ mod tests {
         assert_eq!(got, msg)
     }
     fn status(s: &mut TcpStream, mode: u8) {
+        status_volume(s, mode, 21)
+    }
+    fn status_volume(s: &mut TcpStream, mode: u8, volume: u8) {
         receive(s, b"0607000c0000");
         s.write_all(format!("a60a000C000Ca607000C{mode:04X}").as_bytes())
             .unwrap();
         receive(s, b"05010008");
-        let j = r#"{"currentVolume":21,"maxVolume":70,"muteMode":0}"#;
+        let j = format!(r#"{{"currentVolume":{volume},"maxVolume":70,"muteMode":0}}"#);
         s.write_all(format!("a501{:04X}", 8 + j.len()).as_bytes())
             .unwrap();
         s.write_all(j.as_bytes()).unwrap()
@@ -469,6 +489,25 @@ mod tests {
         });
         assert!(session.run(Op::Step(-1), Some(USB)).is_err());
         session.0.shutdown(Shutdown::Both).unwrap();
+        server.join().unwrap()
+    }
+    #[test]
+    fn absolute_volume_one_write_and_readback() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut session = Session::open(listener.local_addr().unwrap()).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            identify(&mut s, 1);
+            receive(&mut s, b"0502000c0024");
+            let (mut check, _) = listener.accept().unwrap();
+            receive(&mut check, b"0599000c0000");
+            check.write_all(b"a599000C0302").unwrap();
+            status_volume(&mut check, 1, 36);
+            assert_eq!(s.read(&mut [0]).unwrap(), 0);
+        });
+        let r = session.run(Op::Volume(36), Some(USB)).unwrap();
+        assert!(r.verified);
+        assert_eq!(r.status.volume, 36);
         server.join().unwrap()
     }
     #[test]
@@ -584,6 +623,20 @@ mod tests {
         let c: Media = json(br#"{"song":{"song_file_name":"fixture"},"state":0}"#).unwrap();
         assert!(!c.song.as_ref().unwrap().can_control());
         assert_ne!(a.playing_indicator(), c.playing_indicator());
+    }
+    #[test]
+    #[ignore]
+    fn k17_status_read_only() {
+        let ip = std::env::var("FIIO_TEST_IP").unwrap().parse().unwrap();
+        let r = execute(ip, Op::Read, None).unwrap();
+        assert!(r.verified);
+        println!(
+            "K17 identity=0302, direct TCP status read: mode={}, volume={}/{}, muted={}",
+            r.status.name(),
+            r.status.volume,
+            r.status.max,
+            r.status.muted
+        );
     }
     #[test]
     #[ignore]

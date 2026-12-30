@@ -1,26 +1,34 @@
-﻿param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$OutputDirectory)
+param(
+ [Parameter(Mandatory=$true)][string]$Exe,
+ [Parameter(Mandatory=$true)][string]$OutputDirectory,
+ [Parameter(Mandatory=$true)][ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$Thumbprint
+)
 $ErrorActionPreference='Stop'
 $exePath=(Resolve-Path -LiteralPath $Exe).Path
 $version=(Get-Item -LiteralPath $exePath).VersionInfo.FileVersion
-if($version -ne '2.2.2'){throw "Expected 2.2.2, got $version"}
+if($version -notin @('2.3.1','2.3.1.0')){throw "Expected version 2.3.1, got $version"}
 $output=[IO.Path]::GetFullPath($OutputDirectory)
-$folder=Join-Path $output 'Studio-2.2.2'
-$zip=Join-Path $output 'FIIO-Control-Studio-2.2.2-win-x64.zip'
+$folder=Join-Path $output 'Studio-2.3.1'
+$zip=Join-Path $output 'FIIO-Control-Studio-2.3.1-win-x64.zip'
 if((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $zip)){throw 'Refusing to overwrite existing output'}
+$desktop=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$repo=(Resolve-Path -LiteralPath (Join-Path $desktop '..\..')).Path
+$notices=Join-Path $desktop 'licenses\WINDOWS-NOTICES.txt'
+if(!(Test-Path -LiteralPath $notices -PathType Leaf)){throw 'Required third-party notices missing'}
 [void][IO.Directory]::CreateDirectory($folder)
-Copy-Item -LiteralPath $exePath -Destination (Join-Path $folder 'FIIO-Control-Studio.exe')
 foreach($f in 'Setup.ps1','Install.bat','Uninstall.bat'){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $folder}
-$repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
-Copy-Item -LiteralPath (Join-Path $repo 'README.md') -Destination $folder
-function Hash-File([string]$path){
- $sha=[Security.Cryptography.SHA256]::Create()
- $stream=[IO.File]::OpenRead($path)
- try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') } finally {$stream.Dispose(); $sha.Dispose()}
-}
-$payload=@('FIIO-Control-Studio.exe','README.md','Setup.ps1','Install.bat','Uninstall.bat')
-$checks=foreach($f in $payload){"$(Hash-File (Join-Path $folder $f))  $f"}
-$checks|Set-Content -LiteralPath (Join-Path $folder 'SHA256SUMS.txt') -Encoding ascii
-& (Join-Path $folder 'Setup.ps1') Verify
+# Place original notices in the installed README payload, covered by the checksum manifest and the ZIP digest.
+$projectReadme=[IO.File]::ReadAllText((Join-Path $repo 'README.md'))
+# Offline ZIP does not contain repository docs; do not leave installed README links dangling.
+$sourceDocs='https://github.com/MrXXXie/fiio-control-web-local/blob/v2.3.1/docs/'
+$projectReadme=$projectReadme.Replace('](docs/',(']('+$sourceDocs))
+$readme=$projectReadme+[Environment]::NewLine+[Environment]::NewLine+
+      [IO.File]::ReadAllText((Join-Path $repo 'LICENSE'))+[Environment]::NewLine+[Environment]::NewLine+
+      [IO.File]::ReadAllText($notices)
+[IO.File]::WriteAllText((Join-Path $folder 'README.md'),$readme,(New-Object System.Text.UTF8Encoding -ArgumentList $true))
+& (Join-Path $desktop 'scripts\Sign-Studio.ps1') -Package $folder -Binary $exePath -Thumbprint $Thumbprint
+if(!$?){throw 'Signing / Authenticode / payload check failed'}
 Compress-Archive -LiteralPath $folder -DestinationPath $zip -CompressionLevel Optimal
-"$(Hash-File $zip)  $(Split-Path -Leaf $zip)"|Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
-Write-Output "Package: $zip"
+$hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+"$hash  $(Split-Path -Leaf $zip)"|Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
+Write-Output "Public signed package SHA256: $hash"

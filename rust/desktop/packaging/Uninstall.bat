@@ -1,3 +1,3 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Setup.ps1" Uninstall
+powershell.exe -NoProfile -ExecutionPolicy AllSigned -File "%~dp0Setup.ps1" Uninstall
 exit /b %errorlevel%

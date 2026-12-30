@@ -32,9 +32,7 @@ impl SerialTransport {
     }
 
     fn port_name(&self) -> String {
-        self.port
-            .name()
-            .unwrap_or_else(|| "?".to_string())
+        self.port.name().unwrap_or_else(|| "?".to_string())
     }
 }
 
@@ -72,7 +70,9 @@ pub fn list_ports() -> Result<Vec<(String, String)>> {
                     let vid = usb.vid;
                     let pid = usb.pid;
                     let product = usb.product.unwrap_or_default();
-                    format!("USB VID 0x{vid:04X} PID 0x{pid:04X} {product}").trim().to_string()
+                    format!("USB VID 0x{vid:04X} PID 0x{pid:04X} {product}")
+                        .trim()
+                        .to_string()
                 }
                 serialport::SerialPortType::BluetoothPort => "Bluetooth".into(),
                 serialport::SerialPortType::PciPort => "PCI".into(),

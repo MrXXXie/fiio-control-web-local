@@ -15,6 +15,8 @@ try{
   $env:CARGO_TARGET_DIR=$target
   Push-Location $desktop
   try{
+    cargo fmt --check
+    if($LASTEXITCODE){throw 'Desktop fmt check failed'}
     cargo build --release --locked
     if($LASTEXITCODE){throw 'Release build failed'}
     cargo test --release --locked
