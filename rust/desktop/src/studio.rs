@@ -50,6 +50,178 @@ struct Profile {
     bands: Vec<PeqBand>,
     preamp: Option<f64>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct HeadphoneMatch {
+    /// Exact catalog key. Never pass its normalized spelling to AutoEq.
+    name: String,
+    /// A measurement hint when the query explicitly matches that measurement.
+    measurement: Option<usize>,
+}
+
+/// Search normalization is display-only: Unicode lowercasing, full-width Latin/digits,
+/// whitespace, dashes and punctuation; native alphabetic characters remain intact.
+fn headphone_key(input: &str) -> String {
+    let mut key: String = input
+        .chars()
+        .map(|c| {
+            if ('\u{ff01}'..='\u{ff5e}').contains(&c) {
+                char::from_u32(c as u32 - 0xfee0).unwrap_or(c)
+            } else {
+                c
+            }
+        })
+        .flat_map(char::to_lowercase)
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    // Common Chinese spellings of brands in this English-language public catalog.
+    // This only affects lookup, not model names displayed or parameters sent to the API.
+    for (alias, canonical) in [
+        ("森海塞尔", "sennheiser"),
+        ("森海塞爾", "sennheiser"),
+        ("森海", "sennheiser"),
+        ("索尼", "sony"),
+        ("飞傲", "fiio"),
+        ("飛傲", "fiio"),
+        ("拜亚动力", "beyerdynamic"),
+        ("拜亞動力", "beyerdynamic"),
+        ("铁三角", "audiotechnica"),
+        ("鐵三角", "audiotechnica"),
+        ("水月雨", "moondrop"),
+        ("舒尔", "shure"),
+        ("舒爾", "shure"),
+        ("天龙", "denon"),
+        ("天龍", "denon"),
+        ("山灵", "shanling"),
+        ("山靈", "shanling"),
+    ] {
+        key = key.replace(alias, canonical);
+    }
+    key
+}
+
+fn search_headphones(
+    catalog: &BTreeMap<String, Vec<Measurement>>,
+    input: &str,
+) -> Vec<HeadphoneMatch> {
+    let query = headphone_key(input);
+    if input.trim().is_empty() {
+        return catalog
+            .keys()
+            .map(|name| HeadphoneMatch {
+                name: name.clone(),
+                measurement: None,
+            })
+            .collect();
+    }
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let terms: Vec<String> = input
+        .split_whitespace()
+        .map(headphone_key)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut matches = Vec::new();
+    for (name, measurements) in catalog {
+        let model = headphone_key(name);
+        let on_model = match () {
+            _ if model == query => Some(0),
+            _ if model.ends_with(&query) => Some(1),
+            _ if model.starts_with(&query) => Some(2),
+            _ if model.contains(&query) => Some(3),
+            _ if terms.len() > 1 && terms.iter().all(|q| model.contains(q)) => Some(4),
+            _ => None,
+        };
+        let ranked = on_model.map(|rank| (rank, None)).or_else(|| {
+            measurements.iter().enumerate().find_map(|(i, m)| {
+                let source = headphone_key(&m.source);
+                let rig = headphone_key(&m.rig);
+                let form = headphone_key(&m.form);
+                let matches_measurement = source.contains(&query)
+                    || rig.contains(&query)
+                    || form.contains(&query)
+                    || (terms.len() > 1
+                        && terms.iter().all(|t| {
+                            model.contains(t)
+                                || source.contains(t)
+                                || rig.contains(t)
+                                || form.contains(t)
+                        }));
+                matches_measurement.then_some((5, Some(i)))
+            })
+        });
+        if let Some((rank, measurement)) = ranked {
+            matches.push((
+                rank,
+                HeadphoneMatch {
+                    name: name.clone(),
+                    measurement,
+                },
+            ));
+        }
+    }
+    // All original measurement variants remain distinct; favor exact and concise matches.
+    matches.sort_by(|(rank_a, a), (rank_b, b)| {
+        rank_a
+            .cmp(rank_b)
+            .then_with(|| a.name.len().cmp(&b.name.len()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    matches.into_iter().map(|(_, m)| m).collect()
+}
+
+fn pick_measurement<'a>(
+    measurements: &'a [Measurement],
+    source: &str,
+    rig: &str,
+    preference: Option<usize>,
+    same_model: bool,
+) -> Option<&'a Measurement> {
+    // Explicit source query may select that actual source/rig. Otherwise preserve a current
+    // selection for the same model, or use the first catalog measurement for a new model.
+    preference
+        .and_then(|i| measurements.get(i))
+        .or_else(|| {
+            same_model
+                .then(|| {
+                    measurements
+                        .iter()
+                        .find(|m| m.source == source && m.rig == rig)
+                })
+                .flatten()
+        })
+        .or_else(|| measurements.first())
+}
+
+fn preset_match(name: &str, info: &str, query: &str, terms: &[String]) -> bool {
+    if query.is_empty() {
+        return false;
+    }
+    let name = headphone_key(name);
+    let info = headphone_key(info);
+    name.contains(query)
+        || info.contains(query)
+        || (terms.len() > 1 && terms.iter().all(|t| name.contains(t) || info.contains(t)))
+}
+
+fn search_profiles(profiles: &[Profile], input: &str) -> Vec<usize> {
+    if input.trim().is_empty() {
+        return (0..profiles.len()).collect();
+    }
+    let query = headphone_key(input);
+    let terms: Vec<_> = input
+        .split_whitespace()
+        .map(headphone_key)
+        .filter(|s| !s.is_empty())
+        .collect();
+    profiles
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| preset_match(&p.name, &p.info, &query, &terms).then_some(i))
+        .collect()
+}
+
 pub struct Lab {
     pub tuning: [f64; 14],
     pub draft: Vec<PeqBand>,
@@ -68,10 +240,15 @@ pub struct Lab {
     targets: BTreeMap<String, Vec<f64>>,
     pub local: bool,
     query: String,
+    query_cached: String,
+    search_results: Vec<HeadphoneMatch>,
     library: Vec<Profile>,
     loaded: bool,
     index: Option<usize>,
     filter: String,
+    filter_cached: Option<String>,
+    local_matches: Vec<usize>,
+    search_hovered: Option<String>,
 }
 impl Default for Lab {
     fn default() -> Self {
@@ -101,10 +278,15 @@ impl Default for Lab {
                 .expect("AutoEq curves"),
             local: false,
             query: String::new(),
+            query_cached: String::new(),
+            search_results: vec![],
             library: vec![],
             loaded: false,
             index: None,
             filter: String::new(),
+            filter_cached: None,
+            local_matches: vec![],
+            search_hovered: None,
         }
     }
 }
@@ -261,6 +443,23 @@ impl ResponseCurves {
     }
 }
 impl Lab {
+    fn find_local_profiles(&mut self) -> bool {
+        if self.filter_cached.as_ref() != Some(&self.filter) {
+            self.local_matches = search_profiles(&self.library, &self.filter);
+            self.filter_cached = Some(self.filter.clone());
+            true
+        } else {
+            false
+        }
+    }
+
+    fn find_headphones(&mut self) {
+        if self.query != self.query_cached {
+            self.search_results = search_headphones(&self.entries, &self.query);
+            self.query_cached = self.query.clone();
+        }
+    }
+
     pub fn clear_result(&mut self) {
         self.result_curves = None;
         self.draft.clear();
@@ -619,6 +818,8 @@ impl Lab {
     fn load(&mut self, dir: &str) {
         self.library.clear();
         self.index = None;
+        self.filter_cached = None;
+        self.local_matches.clear();
         // Recognize both historical and neutral export names. Read only these exact files;
         // never scan arbitrary TSV files, merge header previews or double count identical copies.
         for (salt, names, header) in [
@@ -744,6 +945,9 @@ impl StudioApp {
             lab.local,
         );
         let mut import = None;
+        if self.ae_busy {
+            ui.label(label("正在计算，完成后可搜索或选择新型号。"));
+        }
         ui.add_enabled_ui(!self.ae_busy, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut lab.local, false, "在线 AutoEQ");
@@ -758,38 +962,36 @@ impl StudioApp {
                 if !lab.loaded {
                     lab.load(&self.remote.prefs.folder)
                 }
-                ui.horizontal(|ui| {
+
+                ui.horizontal_wrapped(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut lab.filter)
-                            .hint_text("搜索耳机、来源或佩戴类型")
-                            .desired_width(320.),
+                            .hint_text("搜索耳机型号、来源或品牌")
+                            .desired_width(ui.available_width().min(320.)),
                     );
-                    chip(ui, &format!("{} 条兼容 PEQ", lab.library.len()), BLUE);
+                    if ui.add_enabled(!lab.filter.is_empty(), egui::Button::new("清空")).clicked() {
+                        lab.filter.clear();
+                    }
                 });
                 if lab.library.is_empty() {
-                    ui.label("未找到可用 TSV 文件，请在设置中指定本地 EQ 目录。");
+                    ui.label("未找到兼容 TSV 文件，请在设置中指定本地 EQ 目录。");
                     return;
                 }
-                let q = lab.filter.to_lowercase();
-                let ids: Vec<_> = lab
-                    .library
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, v)| {
-                        q.is_empty()
-                            || v.name.to_lowercase().contains(&q)
-                            || v.info.to_lowercase().contains(&q)
-                    })
-                    .map(|(i, _)| i)
-                    .collect();
+                let reset_local_scroll = lab.find_local_profiles();
+                let ids = &lab.local_matches;
+                chip(ui, &format!("{} / {} 条本地 PEQ", ids.len(),lab.library.len()), BLUE);
+                if ids.is_empty() {
+                    ui.colored_label(AMBER,"暂无匹配。请尝试简写型号、品牌或来源。");
+                }
                 if !lab.index.is_some_and(|i| ids.contains(&i)) {
                     lab.index = ids.first().copied()
                 }
                 ui.add_space(8.);
-                egui::ScrollArea::vertical()
+                let mut local_scroll=egui::ScrollArea::vertical()
                     .id_salt("local-preset-list")
-                    .max_height(265.)
-                    .show_rows(ui, 48., ids.len(), |ui, range| {
+                    .max_height(265.);
+                if reset_local_scroll {local_scroll=local_scroll.vertical_scroll_offset(0.);}
+                local_scroll.show_rows(ui, 48., ids.len(), |ui, range| {
                         for i in range {
                             let id = ids[i];
                             let p = &lab.library[id];
@@ -844,46 +1046,88 @@ impl StudioApp {
                         ui.horizontal_wrapped(|ui|{ ui.label(title("耳机测量"));
                             if ui.small_button("导入测量文件…").on_hover_text("打开本地 CSV 或 TXT，只在点击发送并计算时上传数值").clicked(){lab.import_file(true);}
                         });
-                        egui::ComboBox::from_id_salt("headphones")
-                            .width(w)
-                            .selected_text(lab.file_measurement.as_ref().map_or(self.ae_name.as_str(),|v|&v.name))
-                            .show_ui(ui, |ui| {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut lab.query)
-                                        .hint_text(format!("搜索 {} 个型号", lab.entries.len()))
-                                        .desired_width(w - 20.),
-                                );
-                                let query = lab.query.trim().to_lowercase();
-                                let entries: Vec<_> = lab
-                                    .entries
-                                    .iter()
-                                    .filter(|(name, ms)| name.to_lowercase().contains(&query) || ms.iter().any(|m|m.source.to_lowercase().contains(&query) || m.rig.to_lowercase().contains(&query)))
-                                    .collect();
-                                if entries.is_empty() {
-                                    ui.label("没有匹配结果");
-                                }
-                                egui::ScrollArea::vertical().max_height(190.).show_rows(
-                                    ui,
-                                    24.,
-                                    entries.len(),
-                                    |ui, range| {
-                                        for i in range {
-                                            let (name, ms) = entries[i];
-                                            if ui
-                                                .selectable_label(*name == self.ae_name, name)
-                                                .clicked()
-                                            {
-                                                if lab.file_measurement.take().is_some(){lab.file_revision+=1;}
-                                                self.ae_name = name.clone();
-                                                self.ae_source = ms[0].source.clone();
-                                                self.ae_rig = ms[0].rig.clone();
-                                                lab.query.clear();
-                                                ui.close()
+
+                        // Keep search outside the popup. It is always visible, accepts normal
+                        // keyboard/IME input, and shows results directly while the user types.
+                        let mut reset_scroll = false;
+                        ui.horizontal(|ui| {
+                            let field = ui.add_sized(
+                                [(w - 53.).max(80.), 26.],
+                                egui::TextEdit::singleline(&mut lab.query)
+                                    .id_salt("autoeq-model-search")
+                                    .hint_text("搜索耳机型号、品牌或来源（如 HD600）"),
+                            );
+                            reset_scroll = field.changed();
+                            if ui.add_enabled(!lab.query.is_empty(), egui::Button::new("清空")).clicked() {
+                                lab.query.clear();
+                                reset_scroll = true;
+                                field.request_focus();
+                            }
+                        });
+
+                        let mut chosen: Option<HeadphoneMatch> = None;
+                        if lab.query.trim().is_empty() {
+                            ui.label(label(&format!("{} 款耳机 · 展开选择型号", lab.entries.len())));
+                            egui::ComboBox::from_id_salt("headphones")
+                                .width(w)
+                                .selected_text(lab.file_measurement.as_ref().map_or(self.ae_name.as_str(),|v|&v.name))
+                                .show_ui(ui, |ui| {
+                                    let keys: Vec<_> = lab.entries.keys().collect();
+                                    egui::ScrollArea::vertical().id_salt("headphone-catalog").max_height(190.).show_rows(
+                                        ui,24.,keys.len(),|ui,range| {
+                                            for i in range {
+                                                let name = keys[i];
+                                                let row = ui.add_sized(
+                                                    [ui.available_width(),24.],
+                                                    egui::Button::selectable(*name==self.ae_name,name)
+                                                        .wrap_mode(egui::TextWrapMode::Truncate)
+                                                ).on_hover_text(name);
+                                                if row.clicked() {
+                                                    chosen=Some(HeadphoneMatch{name:name.clone(),measurement:None});
+                                                    ui.close();
+                                                }
                                             }
                                         }
-                                    },
-                                );
-                            });
+                                    );
+                                });
+                        } else {
+                            if reset_scroll { lab.search_hovered=None; }
+                            lab.find_headphones();
+                            ui.label(label(&format!("{} / {} 个匹配 · 点击型号选择", lab.search_results.len(),lab.entries.len())));
+                            if lab.search_results.is_empty() {
+                                ui.colored_label(AMBER, "暂无匹配。请试耳机英文品牌、完整型号，或导入测量 CSV。");
+                            } else {
+                                let mut list = egui::ScrollArea::vertical().id_salt("headphone-search-results")
+                                    .max_height(168.).auto_shrink([false,true]);
+                                if reset_scroll { list = list.vertical_scroll_offset(0.); }
+                                list.show_rows(ui, 24., lab.search_results.len(), |ui, range| {
+                                    for i in range {
+                                        let item = &lab.search_results[i];
+                                        let response = ui.add_sized(
+                                            [ui.available_width(),24.],
+                                            egui::Button::selectable(item.name==self.ae_name,&item.name)
+                                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                        ).on_hover_text(&item.name);
+                                        if response.hovered() { lab.search_hovered=Some(item.name.clone()); }
+                                        if response.clicked() { chosen=Some(item.clone()); }
+                                    }
+                                });
+                            }
+                            if let Some(full)=&lab.search_hovered { ui.add(egui::Label::new(label(&format!("完整型号：{full}"))).wrap()); }
+                            ui.label(label(&format!("当前：{}",lab.file_measurement.as_ref().map_or(self.ae_name.as_str(),|v|v.name.as_str()))));
+                        }
+                        if let Some(item) = chosen {
+                            if let Some(ms) = lab.entries.get(&item.name) {
+                                if let Some(m)=pick_measurement(ms,&self.ae_source,&self.ae_rig,item.measurement,item.name==self.ae_name) {
+                                    if lab.file_measurement.take().is_some(){lab.file_revision=lab.file_revision.wrapping_add(1);}
+                                    self.ae_name = item.name;
+                                    self.ae_source = m.source.clone();
+                                    self.ae_rig = m.rig.clone();
+                                    lab.query.clear();
+                                }
+                            }
+                        }
+
                         if let Some(file)=&lab.file_measurement {ui.label(label(&format!("本地测量 · {} 个频点",file.data.frequency.len())));}else{egui::ComboBox::from_id_salt("measurement")
                             .width(w)
                             .selected_text(format!("{} · {}", self.ae_source, self.ae_rig))
@@ -1008,6 +1252,209 @@ impl StudioApp {
 mod tests {
     use super::*;
     #[test]
+    fn visible_headphone_search_accepts_keyboard_and_selects_exact_public_model() {
+        // Headless egui event integration. It uses a fake in-memory pref to force MOCK;
+        // this test cannot open a serial/HID/LAN device or send a real AutoEq request.
+        struct MockPrefs;
+        impl eframe::Storage for MockPrefs {
+            fn get_string(&self, key: &str) -> Option<String> {
+                match key {
+                    "studio21" => Some(
+                        serde_json::json!(["AutoEq", "Mock", "", 57600, 256, [], [], 1.0, "QA"])
+                            .to_string(),
+                    ),
+                    "k17_ip" => Some("127.0.0.1".into()),
+                    _ => None,
+                }
+            }
+            fn set_string(&mut self, _: &str, _: String) {}
+            fn remove_string(&mut self, _: &str) {}
+            fn flush(&mut self) {}
+        }
+        fn frame(
+            ctx: &egui::Context,
+            app: &mut StudioApp,
+            events: Vec<egui::Event>,
+        ) -> (egui::FullOutput, bool) {
+            let mut start = false;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 960.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.catalog_ui(ui, &mut start),
+            );
+            (output, start)
+        }
+        fn click(
+            ctx: &egui::Context,
+            app: &mut StudioApp,
+            pos: egui::Pos2,
+        ) -> (egui::FullOutput, bool) {
+            let event = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let _ = frame(ctx, app, vec![egui::Event::PointerMoved(pos), event(true)]);
+            frame(ctx, app, vec![event(false)])
+        }
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let storage = MockPrefs;
+        cc.storage = Some(&storage);
+        let mut app = StudioApp::new(&cc);
+        assert!(!app.k17);
+        let mut out = frame(&ctx, &mut app, vec![]).0;
+        let search = out
+            .platform_output
+            .accesskit_update
+            .take()
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| format!("{:?}", n.role()) == "TextInput")
+            .expect("standalone search field initially visible");
+        let r = search.1.bounds().unwrap();
+        let pos = egui::pos2(((r.x0 + r.x1) * 0.5) as f32, ((r.y0 + r.y1) * 0.5) as f32);
+        let _ = click(&ctx, &mut app, pos);
+        let before = app.ae_name.clone();
+        let (mut out, started) = frame(&ctx, &mut app, vec![egui::Event::Text("WH1000XM5".into())]);
+        assert_eq!(app.lab.query, "WH1000XM5");
+        assert_eq!(app.ae_name, before);
+        assert!(!started && !app.ae_busy && app.lab.due.is_none());
+        let row = out
+            .platform_output
+            .accesskit_update
+            .take()
+            .unwrap()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.label() == Some("Sony WH-1000XM5"))
+            .expect("exact catalog result rendered");
+        let r = row.1.bounds().unwrap();
+        let pos = egui::pos2(((r.x0 + r.x1) * 0.5) as f32, ((r.y0 + r.y1) * 0.5) as f32);
+        let _ = click(&ctx, &mut app, pos);
+        assert_eq!(app.ae_name, "Sony WH-1000XM5");
+        assert!(app.lab.query.is_empty());
+        assert!(app.lab.entries[&app.ae_name]
+            .iter()
+            .any(|m| m.source == app.ae_source && m.rig == app.ae_rig));
+        assert!(app.lab.due.is_some() && !app.ae_busy); // selection schedules, typing never did
+        app.ae_busy = true;
+        let mut out = frame(&ctx, &mut app, vec![]).0;
+        assert!(out
+            .platform_output
+            .accesskit_update
+            .take()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(_, n)| n
+                .value()
+                .is_some_and(|s| s.contains("完成后可搜索或选择新型号"))));
+        println!("headless native egui text input selected Sony WH-1000XM5 via exact result; no real request/device");
+    }
+
+    #[test]
+    fn normalized_local_search_retains_separate_profiles_and_resets_cache() {
+        let example = |name: &str, info: &str| Profile {
+            name: name.into(),
+            info: info.into(),
+            bands: vec![],
+            preamp: None,
+        };
+        let mut lab = Lab::default();
+        lab.library = vec![
+            example("Sennheiser HD 600", "oratory1990 · GRAS 45BC-10"),
+            example("Sennheiser HD-600 (worn earpads)", "Other rig"),
+            example("Sony WH-1000XM5", "Example Source"),
+        ];
+        lab.filter = "森海塞尔 HD600".into();
+        assert!(lab.find_local_profiles());
+        assert_eq!(lab.local_matches, vec![0, 1]);
+        assert!(!lab.find_local_profiles());
+        lab.filter = "HD600 oratory1990".into();
+        assert!(lab.find_local_profiles());
+        assert_eq!(lab.local_matches, vec![0]);
+        lab.filter = "wh1000xm5".into();
+        assert!(lab.find_local_profiles());
+        assert_eq!(lab.local_matches, vec![2]);
+        lab.filter = "---".into();
+        assert!(lab.find_local_profiles());
+        assert!(lab.local_matches.is_empty());
+        lab.filter.clear();
+        assert!(lab.find_local_profiles());
+        assert_eq!(lab.local_matches, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn headphones_normalized_model_search_preserves_exact_catalog_variants() {
+        let l = Lab::default();
+        let exact = search_headphones(&l.entries, "WH1000XM5");
+        assert!(exact.iter().any(|r| r.name == "Sony WH-1000XM5"));
+        for q in [
+            "HD600",
+            "HD 600",
+            "HD-600",
+            "Ｓｅｎｎｈｅｉｓｅｒ ＨＤ６００",
+            "森海塞尔 HD600",
+        ] {
+            let rows = search_headphones(&l.entries, q);
+            assert!(
+                rows.iter().any(|r| r.name == "Sennheiser HD 600"),
+                "query {q}"
+            );
+            assert!(
+                rows.iter().any(|r| r.name == "Sennheiser HD 600 (2020)"),
+                "query {q}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r.name == "Sennheiser HD 600 (2020, worn earpads)"),
+                "query {q}"
+            );
+            assert!(rows.iter().all(|r| l.entries.contains_key(&r.name)));
+        }
+        assert!(search_headphones(&l.entries, "HD6XX")
+            .iter()
+            .any(|r| r.name == "Sennheiser HD 6XX"));
+        assert_eq!(search_headphones(&l.entries, "").len(), 6033);
+        assert!(search_headphones(&l.entries, "---").is_empty());
+        assert!(search_headphones(&l.entries, "zzzz-no-headphone-29036").is_empty());
+        assert_eq!(headphone_key("飞傲・ＦＴ－１"), "fiioft1");
+        assert_eq!(headphone_key("耳机・测量"), "耳机测量");
+    }
+    #[test]
+    fn headphones_source_search_keeps_original_measurements() {
+        let l = Lab::default();
+        let rows = search_headphones(&l.entries, "hd600 oratory1990 GRAS");
+        let r = rows
+            .iter()
+            .find(|r| r.name == "Sennheiser HD 600")
+            .expect("original model");
+        let ms = &l.entries[&r.name];
+        let selected = pick_measurement(ms, "", "", r.measurement, false).expect("actual source");
+        assert_eq!(&selected.source, "oratory1990");
+        assert!(selected.rig.contains("GRAS"));
+        let previous = pick_measurement(ms, &selected.source, &selected.rig, None, true).unwrap();
+        assert_eq!(
+            (&previous.source, &previous.rig),
+            (&selected.source, &selected.rig)
+        );
+        let results = search_headphones(&l.entries, "GRAS 45BC-10");
+        assert!(results.iter().any(|r| r
+            .measurement
+            .is_some_and(|i| l.entries[&r.name][i].rig == "GRAS 45BC-10")));
+    }
+
+    #[test]
     fn hover_readout_preserves_missing_values_and_selection() {
         assert_eq!(
             hover_lines(
@@ -1060,6 +1507,22 @@ mod tests {
         lab.load(&Prefs::default().folder);
         println!("local entries {}", lab.library.len());
         assert!(!lab.library.is_empty());
+        assert_eq!(search_profiles(&lab.library, "").len(), lab.library.len());
+        let (id, sample) = lab
+            .library
+            .iter()
+            .enumerate()
+            .find(|(_, p)| !headphone_key(&p.name).is_empty())
+            .unwrap();
+        let matches = search_profiles(&lab.library, &headphone_key(&sample.name));
+        assert!(
+            matches.contains(&id),
+            "local search must retain original record"
+        );
+        println!(
+            "actual local normalized lookup retained original indexed record ({} matches)",
+            matches.len()
+        );
     }
     #[test]
     fn catalog() {
