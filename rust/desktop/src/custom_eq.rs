@@ -11,7 +11,7 @@ use fiio_control_rs::{
     protocol::{FilterType, PeqBand},
 };
 
-const COL: f32 = 122.;
+const COL: f32 = 130.;
 const ROW: f32 = 32.;
 fn resize(b: &mut Vec<PeqBand>, n: usize) {
     let n = n.clamp(1, 31);
@@ -67,7 +67,7 @@ fn channel(ui: &mut Ui, r: Rect, i: usize, b: &mut PeqBand, sel: &mut Option<usi
             } else {
                 db.to_string()
             },
-            FontId::proportional(10.5),
+            FontId::proportional(12.5),
             MUTED,
         );
     }
@@ -97,7 +97,7 @@ fn channel(ui: &mut Ui, r: Rect, i: usize, b: &mut PeqBand, sel: &mut Option<usi
     .enumerate()
     {
         let active = b.filter_type == kind;
-        let button = Button::new(RichText::new(tag).size(11.).color(Color32::WHITE))
+        let button = Button::new(RichText::new(tag).size(13.).color(Color32::WHITE))
             .wrap_mode(TextWrapMode::Extend)
             .corner_radius(4)
             .fill(if active { RED } else { Color32::from_gray(79) });
@@ -182,7 +182,7 @@ impl StudioApp {
     pub fn editor(&mut self, ui: &mut Ui) {
         let mut count_changed = false;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.;
+            ui.spacing_mut().item_spacing.x = 10.;
             ui.spacing_mut().button_padding = vec2(8., 4.);
             ui.label(title("均衡器"));
             egui::ComboBox::from_id_salt("custom-slot")
@@ -327,7 +327,7 @@ pub(crate) fn channels(
                 area.center(),
                 Align2::CENTER_CENTER,
                 name,
-                FontId::proportional(12.),
+                FontId::proportional(13.),
                 TEXT2,
             );
         }
@@ -443,5 +443,29 @@ mod tests {
         assert_eq!(b.gain, -7.5);
         assert_eq!(b.frequency, k17::DEFAULTS[0]);
         assert_eq!(b.q_value, 1.);
+    }
+
+    #[test]
+    fn slider_and_resize_properties() {
+        for height in [1, 33, 178, 201, 400] {
+            let mut last = 12.;
+            for y in -1..=height + 1 {
+                let v = level(y as f32, height as f32);
+                assert!((-24.0..=12.).contains(&v) && v <= last);
+                last = v;
+            }
+        }
+        for i in 0..=32 {
+            for j in 0..=32 {
+                let mut b = vec![];
+                resize(&mut b, i);
+                b[0].gain = 1.;
+                let old = b.clone();
+                resize(&mut b, j);
+                let kept = b.len().min(old.len());
+                assert_eq!(&b[..kept], &old[..kept]);
+                assert_eq!(b.len(), j.clamp(1, 31));
+            }
+        }
     }
 }

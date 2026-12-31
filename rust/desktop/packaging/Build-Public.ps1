@@ -7,6 +7,7 @@ $target=[IO.Path]::GetFullPath($TargetDirectory)
 $previousTarget=$env:CARGO_TARGET_DIR
 $previousFlags=$env:CARGO_ENCODED_RUSTFLAGS
 $flags=@("--remap-path-prefix=$env:USERPROFILE=/build/user","--remap-path-prefix=$repo=/build/fiio")
+$flags+="--remap-path-prefix=$target=/build/target"
 if($env:CARGO_HOME){$flags+=("--remap-path-prefix=$env:CARGO_HOME=/build/cargo")}
 foreach($prefix in $AdditionalPrivatePrefix){if($prefix){$flags+=("--remap-path-prefix=$prefix=/build/private")}}
 $flags+=@('-C','link-arg=/PDBALTPATH:%_PDB%')

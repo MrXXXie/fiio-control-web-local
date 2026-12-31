@@ -24,7 +24,7 @@ def source(path, oid, cache, cache_file):
     if src and src.is_file():
         data = src.read_bytes()
     else:
-        req = urllib.request.Request(URL+urllib.parse.quote(path,safe='/'), headers={'User-Agent':'FIIO-Control-Studio-metadata/2.3.1'})
+        req = urllib.request.Request(URL+urllib.parse.quote(path,safe='/'), headers={'User-Agent':'FIIO-Control-Studio-metadata/2.4.0'})
         with urllib.request.urlopen(req, timeout=40) as res: data = res.read()
     found = hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
     if found != oid: raise ValueError(f'Pinned Git object mismatch for {path}: {found}')

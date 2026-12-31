@@ -165,6 +165,50 @@ pub struct PlotAction {
     pub activated: Option<usize>,
 }
 
+type Grid = std::sync::Arc<[(f64, f64)]>;
+#[derive(Default, Clone)]
+struct CurveCache {
+    bands: Vec<PeqBand>,
+    offset: f64,
+    custom: bool,
+    grid: Grid,
+}
+impl CurveCache {
+    fn get(&mut self, bands: &[PeqBand], offset: f64, custom: bool) -> Grid {
+        if self.grid.is_empty()
+            || self.custom != custom
+            || self.offset != offset
+            || self.bands != bands
+        {
+            self.grid = sample_grid(bands, offset, custom);
+            self.bands.clear();
+            self.bands.extend_from_slice(bands);
+            self.offset = offset;
+            self.custom = custom;
+        }
+        self.grid.clone()
+    }
+}
+fn sample_grid(bands: &[PeqBand], offset: f64, custom: bool) -> Grid {
+    let filters: Vec<_> = bands.iter().map(biquad).collect();
+    let (low, high, n) = if custom {
+        (10_f64, 24000_f64, 640)
+    } else {
+        (F_MIN, F_MAX, 220)
+    };
+    (0..n)
+        .map(|i| {
+            let f = low * (high / low).powf(i as f64 / (n - 1) as f64);
+            (
+                f,
+                filters
+                    .iter()
+                    .fold(offset, |db, bq| db + magnitude_db(bq, f)),
+            )
+        })
+        .collect()
+}
+
 pub fn draw_plot(
     ui: &mut egui::Ui,
     bands: &mut [PeqBand],
@@ -264,7 +308,7 @@ pub fn draw_plot(
             Pos2::new(x, rect.bottom() - 12.0),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(10.0),
+            FontId::proportional(11.5),
             if custom { TEXT2 } else { DIM },
         );
     }
@@ -289,25 +333,19 @@ pub fn draw_plot(
             } else {
                 format!("{db:+.0}")
             },
-            FontId::proportional(10.0),
+            FontId::proportional(11.5),
             if custom { TEXT2 } else { DIM },
         );
     }
 
-    // Derive each filter once per redraw, not once per filter per graph pixel.
-    let filters: Vec<_> = bands.iter().map(biquad).collect();
-    // Response curve
-    let n = if custom { 640usize } else { 220 };
-    let mut pts: Vec<Pos2> = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = i as f64 / (n - 1) as f64;
-        let f = min_hz * (max_hz / min_hz).powf(t);
-        let db = filters
-            .iter()
-            .fold(offset_db, |sum, bq| sum + magnitude_db(bq, f));
-        pts.push(Pos2::new(x_at(f, plot), y_at(db, plot)));
-    }
-
+    let curve = ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<CurveCache>(resp.id.with("response"))
+            .get(bands, offset_db, custom)
+    });
+    let pts: Vec<_> = curve
+        .iter()
+        .map(|&(f, db)| Pos2::new(x_at(f, plot), y_at(db, plot)))
+        .collect();
     if custom {
         painter.add(Shape::line(pts, Stroke::new(2., RED)));
     } else {
@@ -389,14 +427,14 @@ pub fn draw_plot(
             let center = Pos2::new(x, y);
             painter.circle_filled(
                 center,
-                if is_sel { 10. } else { 8. },
+                if is_sel { 11. } else { 9. },
                 if is_sel { RED } else { Color32::from_gray(157) },
             );
             painter.text(
                 center,
                 Align2::CENTER_CENTER,
                 (i + 1).to_string(),
-                FontId::proportional(10.),
+                FontId::proportional(11.5),
                 if is_sel { TEXT } else { BG },
             );
             if resp.hover_pos().is_some_and(|p| p.distance(center) <= 10.) {
@@ -423,7 +461,7 @@ pub fn draw_plot(
             Pos2::new(x, y - 15.0),
             Align2::CENTER_CENTER,
             format!("{}", b.position + 1),
-            FontId::proportional(10.0),
+            FontId::proportional(11.5),
             if is_sel { TEXT } else { MUTED },
         );
     }
@@ -487,5 +525,43 @@ mod tests {
         };
         frame(vec![Event::PointerMoved(p), event(true)]);
         assert_eq!(frame(vec![event(false)]).0, Some(30));
+    }
+
+    #[test]
+    fn cache_preserves_every_edit() {
+        let mut cache = CurveCache::default();
+        let mut b: Vec<_> = (0..31).map(fiio_control_rs::k17::flat).collect();
+        for k in 0..93 {
+            let v = &mut b[k % 31];
+            match k / 31 {
+                0 => v.frequency += 1.,
+                1 => v.gain += 2.,
+                _ => v.q_value += 0.5,
+            }
+            let grid = cache.get(&b, 0., true);
+            assert!(std::sync::Arc::ptr_eq(&grid, &cache.get(&b, 0., true)));
+            for &(f, db) in grid.iter().step_by(19) {
+                assert!((db - response_db(&b, 0., f)).abs() < 1e-9);
+            }
+        }
+        assert_eq!(cache.get(&b, -3., false).len(), 220);
+    }
+    #[test]
+    fn measure_repeated_curve() {
+        use std::{hint::black_box, time::Instant};
+        let b: Vec<_> = (0..31).map(fiio_control_rs::k17::flat).collect();
+        let mut c = CurveCache::default();
+        c.get(&b, 0., true);
+        let t = Instant::now();
+        for _ in 0..200 {
+            black_box(sample_grid(black_box(&b), 0., true));
+        }
+        let full = t.elapsed().as_nanos() / 200;
+        let t = Instant::now();
+        for _ in 0..200000 {
+            black_box(c.get(black_box(&b), 0., true));
+        }
+        let hit = t.elapsed().as_nanos() / 200000;
+        println!("31 bands 640 samples full {full} ns cached {hit} ns");
     }
 }

@@ -420,4 +420,20 @@ mod save_guard_tests {
             assert!(!k17_save_allowed(true, slot, 31, 30));
         }
     }
+
+    #[test]
+    fn exhaustive_save_domain() {
+        for connected in [true, false] {
+            for slot in 0..=18 {
+                for n in 0..=32 {
+                    for base in 0..=32 {
+                        assert_eq!(
+                            k17_save_allowed(connected, slot, n, base),
+                            connected && slot >= 7 && slot < 17 && n > 0 && n < 32 && base == 31
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

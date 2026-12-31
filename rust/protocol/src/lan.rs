@@ -397,6 +397,38 @@ mod tests {
         muted: false,
     };
     #[test]
+    fn volume_and_mode_domain_properties() {
+        for vol in 0..=u8::MAX {
+            for max in 0..=u8::MAX {
+                for muted in [false, true] {
+                    let state = Status { max, muted, ..USB };
+                    let result = command(Op::Volume(vol), state);
+                    assert_eq!(
+                        result.is_ok(),
+                        !muted && vol != state.volume && vol <= max.min(120)
+                    );
+                    if let Ok((bytes, next)) = result {
+                        assert_eq!(
+                            next,
+                            Status {
+                                volume: vol,
+                                ..state
+                            }
+                        );
+                        assert_eq!(bytes, format!("0502000c{vol:04X}"));
+                    }
+                }
+            }
+            for mode in 1..=8 {
+                let state = Status { mode, ..USB };
+                assert_eq!(
+                    command(Op::Mode(vol), state).is_ok(),
+                    (1..=8).contains(&vol) && vol != mode
+                );
+            }
+        }
+    }
+    #[test]
     fn real_vectors() {
         assert_eq!(command(Op::Mode(8), USB).unwrap().0, "0657000c0008");
         assert_eq!(command(Op::Step(-1), USB).unwrap().0, "0502000c0014");

@@ -176,4 +176,22 @@ mod tests {
         assert!((at(&hz, &y, 40.).unwrap() - 3.).abs() < 1e-12);
         assert_eq!(at(&hz, &y, 2001.), None);
     }
+
+    #[test]
+    fn generated_import_and_interpolation() {
+        for j in 1..=128 {
+            let f = 20. + j as f64;
+            for sep in [",", ";", "\t", " "] {
+                let curve = parse(&format!("1000{sep}0\n{f}{sep}{j}")).unwrap();
+                assert_eq!(curve.frequency, [f, 1000.]);
+                assert_eq!(at(&curve.frequency, &curve.raw, f), Some(j as f64));
+                assert!(at(&curve.frequency, &curve.raw, f - 1.).is_none());
+                let mid = (f * 1000.).sqrt();
+                assert!(
+                    (at(&curve.frequency, &curve.raw, mid).unwrap() - j as f64 / 2.).abs() < 1e-8
+                );
+                assert!(parse(&format!("{f}{sep}0\n{f}{sep}3")).is_err());
+            }
+        }
+    }
 }

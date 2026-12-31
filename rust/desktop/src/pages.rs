@@ -960,15 +960,17 @@ pub fn autoeq(app: &mut StudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
                 }
                 apply = ui.add(primary_button("导入均衡器草稿")).clicked();
             });
-            ui.add_space(8.);
-            crate::custom_eq::channels(
-                ui,
-                &mut app.lab.draft,
-                &mut app.lab.selected,
-                &mut app.lab.changed,
-                268.,
-                false,
-            );
+            ui.collapsing("微调各频段 · 增益、频率与 Q 值", |ui| {
+                ui.add_space(8.);
+                crate::custom_eq::channels(
+                    ui,
+                    &mut app.lab.draft,
+                    &mut app.lab.selected,
+                    &mut app.lab.changed,
+                    300.,
+                    false,
+                );
+            });
         }
     }
     if start {

@@ -269,14 +269,31 @@ impl StudioApp {
         if forced_mock {
             app.pref = TransportPref::Mock
         }
-        if let Err(e) = app.reconnect_with(app.pref) {
+        if cfg!(feature = "review") && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
+            app.bands = (0..31).map(k17::flat).collect();
+            app.bands[4].gain = 3.;
+            app.bands[15].gain = -3.;
+            app.bands[25].gain = 2.;
+            app.selected_band = Some(4);
+            app.bands_dirty = true;
+        } else if let Err(e) = app.reconnect_with(app.pref) {
             app.set_toast(e.to_string(), ToastKind::Error)
+        }
+        if app.k17 {
+            app.lab.imitate = true;
         }
         if let Ok(page) = std::env::var("FIIO_STUDIO_PAGE") {
             app.page = match page.to_ascii_lowercase().as_str() {
                 "eq" | "equalizer" => Page::Equalizer,
                 "presets" | "preset" => Page::Presets,
-                "autoeq" | "auto-eq" => Page::AutoEq,
+                "match" => {
+                    app.lab.imitate = true;
+                    Page::AutoEq
+                }
+                "autoeq" | "auto-eq" => {
+                    app.lab.imitate = false;
+                    Page::AutoEq
+                }
                 "settings" | "setting" => Page::Settings,
                 "local" => {
                     app.lab.local = true;
@@ -285,6 +302,19 @@ impl StudioApp {
                 "lan" => Page::Remote,
                 _ => Page::Dashboard,
             };
+        }
+        #[cfg(feature = "review")]
+        if let Ok(page) = std::env::var("FIIO_STUDIO_PAGE") {
+            if page == "match" {
+                app.lab
+                    .preview_pair(&app.ae_name, &app.ae_source, &app.ae_rig);
+                let (a, b, n) = app.lab.pair().unwrap();
+                if let Ok(v) = crate::matching::fit(a, b, n) {
+                    app.lab.accept_curves(&v.fr);
+                    app.lab.draft = v.to_preset(0).bands;
+                    app.ae_result = Some(v);
+                }
+            }
         }
         app
     }
@@ -609,11 +639,23 @@ impl StudioApp {
         let target = self.ae_target.clone();
         let shelves = self.remote.prefs.shelves;
         let tuning = self.lab.tuning;
+        let pair = self.lab.pair();
+        let reference = self.lab.reference_ids();
         let (measurement, file_target) = self.lab.imported_data();
         let (tx, rx) = mpsc::channel::<std::result::Result<AutoEqResponse, String>>();
         self.ae_rx = Some(rx);
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
+            if let Some((a, b, n)) = pair {
+                let result = (|| {
+                    let a = crate::studio::resolve_measurement(a, [name, source, rig])?;
+                    let b = crate::studio::resolve_measurement(b, reference)?;
+                    crate::matching::fit(a, b, n)
+                })();
+                let _ = tx.send(result);
+                ctx2.request_repaint();
+                return;
+            }
             let mut req = AutoEqRequest::new(&name, &source, &rig, &target);
             if shelves {
                 req.parametric_eq_config = "8_PEAKING_WITH_SHELVES".into()
@@ -836,10 +878,7 @@ impl StudioApp {
             ),
             Page::Equalizer => ("均衡器 PEQ", "拖动频点编辑草稿，确认后写入"),
             Page::Presets => ("预设管理", "选择均衡器，管理设备预设"),
-            Page::AutoEq => (
-                "自动 EQ",
-                "选择耳机与目标曲线，调整参数后自动计算。导入草稿后可保存至设备。",
-            ),
+            Page::AutoEq => ("自动 EQ", "选择两款耳机进行模拟，或使用目标模板调音。"),
             Page::Settings => ("连接与设置", "传输方式、串口参数与关于信息"),
         };
 
@@ -855,8 +894,9 @@ impl StudioApp {
             _ => ("离线", AMBER),
         };
         let title_block = |ui: &mut egui::Ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(RichText::new(title).size(25.).strong().color(TEXT));
-            ui.add(egui::Label::new(RichText::new(subtitle).size(12.).color(MUTED)).wrap());
+            ui.add(egui::Label::new(RichText::new(subtitle).size(13.5).color(MUTED)).wrap());
         };
         let firmware = format!("FW {}", self.firmware);
         let mut chip_texts = vec![self.product.as_str(), status_text];
@@ -1049,7 +1089,11 @@ impl eframe::App for StudioApp {
         }
 
         egui::Panel::left("sidebar")
-            .exact_size(236.0)
+            .exact_size(if ctx.content_rect().width() < 1150. {
+                188.
+            } else {
+                216.
+            })
             .resizable(false)
             .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin {
                 left: 14,

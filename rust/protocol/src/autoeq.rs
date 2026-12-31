@@ -184,6 +184,23 @@ pub fn equalize_with_curves(
     target: Option<&CurveData>,
 ) -> Result<AutoEqResponse> {
     let body = request_body(req, measurement, target)?;
+    parse_response_for_request(req, &post(body)?)
+}
+
+/// Fetch only a catalog measurement. No local curve or device data is sent.
+pub fn measurement(name: &str, source: &str, rig: &str) -> Result<CurveData> {
+    let body = serde_json::json!({"name":name,"source":source,"rig":rig,"target":null});
+    #[derive(Deserialize)]
+    struct Response {
+        fr: CurveData,
+    }
+    let response: Response = serde_json::from_str(&post(body.to_string().into_bytes())?)
+        .map_err(|e| Error::Invalid(format!("AutoEq measurement: {e}")))?;
+    response.fr.validate()?;
+    Ok(response.fr)
+}
+
+fn post(body: Vec<u8>) -> Result<String> {
     let failure = match ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(35))
         .build()
@@ -192,12 +209,9 @@ pub fn equalize_with_curves(
         .send_bytes(&body)
     {
         Ok(response) => {
-            return parse_response_for_request(
-                req,
-                &response
-                    .into_string()
-                    .map_err(|e| Error::Transport(e.to_string()))?,
-            )
+            return response
+                .into_string()
+                .map_err(|e| Error::Transport(e.to_string()))
         }
         Err(ureq::Error::Status(code, _)) => {
             return Err(Error::Transport(format!(
@@ -249,7 +263,7 @@ pub fn equalize_with_curves(
         )));
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    parse_response_for_request(req, &text)
+    Ok(text.into_owned())
 }
 fn parse_response_for_request(req: &AutoEqRequest, text: &str) -> Result<AutoEqResponse> {
     let response = parse_response(text)?;

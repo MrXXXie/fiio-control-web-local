@@ -553,4 +553,25 @@ mod tests {
         assert_eq!(r.saved.as_ref().unwrap().len(), 1);
         assert!(r.discovered.as_ref().unwrap().is_empty());
     }
+
+    #[test]
+    fn failures_and_readbacks_for_every_mode_and_volume() {
+        for mode in 1..=8 {
+            for volume in 0..=120 {
+                let mut r = Remote::default();
+                let mut result = report(false, None);
+                result.status.mode = mode;
+                result.status.volume = volume;
+                result.status.max = 120;
+                reply(&mut r, Op::Volume(volume), result);
+                assert!(r.write_locked && r.warning);
+                assert_eq!(r.target, volume);
+                r.confirm = Some(Op::Mode(mode));
+                r.fail("offline".into());
+                assert!(r.state.is_none() && r.confirm.is_none());
+                reply(&mut r, Op::Read, report(true, None));
+                assert!(!r.write_locked && !r.warning);
+            }
+        }
+    }
 }

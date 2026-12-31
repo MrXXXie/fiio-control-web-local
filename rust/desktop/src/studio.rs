@@ -40,6 +40,8 @@ impl Default for Prefs {
 }
 #[derive(Deserialize)]
 struct Measurement {
+    #[serde(skip)]
+    row: usize,
     source: String,
     rig: String,
     form: String,
@@ -95,7 +97,9 @@ fn headphone_key(input: &str) -> String {
         ("山灵", "shanling"),
         ("山靈", "shanling"),
     ] {
-        key = key.replace(alias, canonical);
+        if key.contains(alias) {
+            key = key.replace(alias, canonical);
+        }
     }
     key
 }
@@ -222,7 +226,194 @@ fn search_profiles(profiles: &[Profile], input: &str) -> Vec<usize> {
         .collect()
 }
 
+#[derive(Default)]
+struct Picker {
+    query: String,
+    cached: String,
+    hits: Vec<HeadphoneMatch>,
+}
+type Catalog = BTreeMap<String, Vec<Measurement>>;
+impl Picker {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        entries: &Catalog,
+        name: &mut String,
+        source: &mut String,
+        rig: &mut String,
+        file: Option<&str>,
+    ) -> bool {
+        let w = ui.available_width();
+        let mut chosen = None;
+        let mut reset = false;
+        ui.horizontal(|ui| {
+            let field = ui.add_sized(
+                [(w - 52.).max(80.), 30.],
+                egui::TextEdit::singleline(&mut self.query).hint_text("型号、品牌或测量来源"),
+            );
+            reset = field.changed();
+            if ui
+                .add_enabled(!self.query.is_empty(), egui::Button::new("清空"))
+                .clicked()
+            {
+                self.query.clear();
+                field.request_focus();
+            }
+        });
+        if self.query.trim().is_empty() {
+            egui::ComboBox::from_id_salt("models")
+                .width(w)
+                .truncate()
+                .selected_text(file.unwrap_or(name))
+                .show_ui(ui, |ui| {
+                    let names: Vec<_> = entries.keys().collect();
+                    egui::ScrollArea::vertical().max_height(220.).show_rows(
+                        ui,
+                        26.,
+                        names.len(),
+                        |ui, range| {
+                            for i in range {
+                                if ui
+                                    .add_sized(
+                                        [w - 18., 26.],
+                                        egui::Button::selectable(names[i] == name, names[i])
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(names[i])
+                                    .clicked()
+                                {
+                                    chosen = Some(HeadphoneMatch {
+                                        name: names[i].clone(),
+                                        measurement: None,
+                                    });
+                                    ui.close();
+                                }
+                            }
+                        },
+                    );
+                });
+        } else {
+            if self.cached != self.query {
+                self.hits = search_headphones(entries, &self.query);
+                self.cached.clone_from(&self.query);
+            }
+            if self.hits.is_empty() {
+                ui.colored_label(AMBER, "没有匹配的耳机");
+            }
+            let mut list = egui::ScrollArea::vertical()
+                .id_salt("hits")
+                .max_height(142.)
+                .auto_shrink([false, true]);
+            if reset {
+                list = list.vertical_scroll_offset(0.)
+            }
+            list.show_rows(ui, 27., self.hits.len(), |ui, range| {
+                for i in range {
+                    let hit = &self.hits[i];
+                    if ui
+                        .add_sized(
+                            [w - 12., 27.],
+                            egui::Button::selectable(&hit.name == name, &hit.name).truncate(),
+                        )
+                        .on_hover_text(&hit.name)
+                        .clicked()
+                    {
+                        chosen = Some(hit.clone());
+                    }
+                }
+            });
+            ui.label(label(&format!("当前 · {}", file.unwrap_or(name))));
+        }
+        let picked = chosen.is_some();
+        if let Some(hit) = chosen {
+            if let Some(m) = pick_measurement(
+                &entries[&hit.name],
+                source,
+                rig,
+                hit.measurement,
+                hit.name == *name,
+            ) {
+                *name = hit.name;
+                source.clone_from(&m.source);
+                rig.clone_from(&m.rig);
+                self.query.clear();
+            }
+        }
+        if file.is_none() || picked {
+            egui::ComboBox::from_id_salt("rig")
+                .width(w)
+                .truncate()
+                .selected_text(format!("{} · {}", source, rig))
+                .show_ui(ui, |ui| {
+                    if let Some(ms) = entries.get(name) {
+                        for m in ms {
+                            if ui
+                                .selectable_label(
+                                    *source == m.source && *rig == m.rig,
+                                    format!("{} · {} · {}", m.source, m.rig, m.form),
+                                )
+                                .clicked()
+                            {
+                                source.clone_from(&m.source);
+                                rig.clone_from(&m.rig);
+                            }
+                        }
+                    }
+                });
+        }
+        picked
+    }
+}
+struct Reference {
+    name: String,
+    source: String,
+    rig: String,
+    picker: Picker,
+    count: usize,
+}
+impl Default for Reference {
+    fn default() -> Self {
+        Self {
+            name: "Sennheiser HD 650".into(),
+            source: "oratory1990".into(),
+            rig: "GRAS 45BC-10".into(),
+            picker: Picker::default(),
+            count: 10,
+        }
+    }
+}
+#[derive(Default)]
+struct Trace {
+    row: Option<usize>,
+    values: Vec<f64>,
+}
+impl Trace {
+    fn select(&mut self, entries: &Catalog, name: &str, source: &str, rig: &str) {
+        let row = entries
+            .get(name)
+            .and_then(|ms| ms.iter().find(|m| m.source == source && m.rig == rig))
+            .map(|m| m.row);
+        if self.row != row {
+            self.row = row;
+            self.values = row.and_then(crate::matching::load).unwrap_or_default()
+        }
+    }
+}
+fn catalog() -> Catalog {
+    let mut map: Catalog =
+        serde_json::from_str(include_str!("../assets/entries.json")).expect("AutoEq catalog");
+    for (i, m) in map.values_mut().flatten().enumerate() {
+        m.row = i;
+    }
+    map
+}
+
 pub struct Lab {
+    pub imitate: bool,
+    reference: Reference,
+    source_curve: Trace,
+    goal_curve: Trace,
+    picker: Picker,
     pub tuning: [f64; 14],
     pub draft: Vec<PeqBand>,
     pub selected: Option<usize>,
@@ -239,16 +430,12 @@ pub struct Lab {
     entries: BTreeMap<String, Vec<Measurement>>,
     targets: BTreeMap<String, Vec<f64>>,
     pub local: bool,
-    query: String,
-    query_cached: String,
-    search_results: Vec<HeadphoneMatch>,
     library: Vec<Profile>,
     loaded: bool,
     index: Option<usize>,
     filter: String,
     filter_cached: Option<String>,
     local_matches: Vec<usize>,
-    search_hovered: Option<String>,
 }
 impl Default for Lab {
     fn default() -> Self {
@@ -272,21 +459,21 @@ impl Default for Lab {
             .collect(),
             due: None,
             curves: Default::default(),
-            entries: serde_json::from_str(include_str!("../assets/entries.json"))
-                .expect("AutoEq catalog"),
+            entries: catalog(),
+            picker: Picker::default(),
+            imitate: false,
+            reference: Reference::default(),
+            source_curve: Trace::default(),
+            goal_curve: Trace::default(),
             targets: serde_json::from_str(include_str!("../assets/target_curves.json"))
                 .expect("AutoEq curves"),
             local: false,
-            query: String::new(),
-            query_cached: String::new(),
-            search_results: vec![],
             library: vec![],
             loaded: false,
             index: None,
             filter: String::new(),
             filter_cached: None,
             local_matches: vec![],
-            search_hovered: None,
         }
     }
 }
@@ -373,7 +560,7 @@ fn controls(ui: &mut Ui, v: &mut [f64; 14]) {
                     min = v[12] + 100.
                 }
                 c.vertical_centered(|u| {
-                    u.label(RichText::new(name).size(11.).color(TEXT2))
+                    u.label(RichText::new(name).size(13.).color(TEXT2))
                         .on_hover_text(key);
                     u.spacing_mut().slider_width = (u.available_width() - 3.).max(40.);
                     u.add(
@@ -453,13 +640,6 @@ impl Lab {
         }
     }
 
-    fn find_headphones(&mut self) {
-        if self.query != self.query_cached {
-            self.search_results = search_headphones(&self.entries, &self.query);
-            self.query_cached = self.query.clone();
-        }
-    }
-
     pub fn clear_result(&mut self) {
         self.result_curves = None;
         self.draft.clear();
@@ -469,6 +649,32 @@ impl Lab {
     pub fn accept_curves(&mut self, fr: &serde_json::Value) -> bool {
         self.result_curves = ResponseCurves::from_json(fr);
         self.result_curves.is_some()
+    }
+    #[cfg(feature = "review")]
+    pub fn preview_pair(&mut self, name: &str, source: &str, rig: &str) {
+        self.source_curve.select(&self.entries, name, source, rig);
+        self.goal_curve.select(
+            &self.entries,
+            &self.reference.name,
+            &self.reference.source,
+            &self.reference.rig,
+        );
+    }
+    pub fn reference_ids(&self) -> [String; 3] {
+        [
+            self.reference.name.clone(),
+            self.reference.source.clone(),
+            self.reference.rig.clone(),
+        ]
+    }
+    pub fn pair(&self) -> Option<(Vec<f64>, Vec<f64>, usize)> {
+        self.imitate.then(|| {
+            (
+                self.source_curve.values.clone(),
+                self.goal_curve.values.clone(),
+                self.reference.count,
+            )
+        })
     }
     pub fn imported_data(
         &self,
@@ -548,19 +754,30 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
         RED2,
         Color32::from_rgb(72, 213, 227),
     ];
-    let names = CURVE_NAMES;
-    let side_legend = ui.available_width() >= 450.;
-    if !side_legend {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(6., 4.);
-            for i in 0..5 {
-                ui.toggle_value(
-                    &mut lab.visible[i],
-                    RichText::new(names[i]).color(palette[i]),
-                );
+    let names = if lab.imitate {
+        ["我的耳机", "模拟目标", "均衡器", "模拟后", "设备"]
+    } else {
+        CURVE_NAMES
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(6., 4.);
+        for i in 0..5 {
+            let active = lab.visible[i];
+            let button = egui::Button::new(RichText::new(names[i]).size(14.).color(if active {
+                palette[i]
+            } else {
+                MUTED
+            }))
+            .fill(if active { alpha(palette[i], 32) } else { CARD });
+            if ui
+                .add_enabled(i != 4 || !original.is_empty(), button)
+                .on_disabled_hover_text("请先回读设备预设")
+                .clicked()
+            {
+                lab.visible[i] = !active;
             }
-        });
-    }
+        }
+    });
     let (frame, res) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
@@ -569,26 +786,8 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
     p.rect_filled(frame, 8, CARD);
     let r = egui::Rect::from_min_max(
         frame.min + egui::vec2(46., 18.),
-        frame.max - egui::vec2(if side_legend { 93. } else { 23. }, 29.),
+        frame.max - egui::vec2(23., 29.),
     );
-    if side_legend {
-        for i in 0..5 {
-            let item = egui::Rect::from_min_size(
-                egui::pos2(r.right() + 15., r.center().y - 66. + i as f32 * 27.),
-                egui::vec2(70., 23.),
-            );
-            let color = if lab.visible[i] { palette[i] } else { MUTED };
-            if ui
-                .place(
-                    item,
-                    egui::Button::selectable(lab.visible[i], RichText::new(names[i]).color(color)),
-                )
-                .clicked()
-            {
-                lab.visible[i] = !lab.visible[i];
-            }
-        }
-    }
     for db in (-24..=24).step_by(6) {
         let y = r.center().y - db as f32 / 24. * r.height() * 0.47;
         if db == 0 {
@@ -605,7 +804,7 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             egui::pos2(r.left() - 6., y),
             egui::Align2::RIGHT_CENTER,
             format!("{db} dB"),
-            egui::FontId::proportional(10.),
+            egui::FontId::proportional(12.),
             TEXT2,
         );
     }
@@ -627,7 +826,7 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             } else {
                 format!("{f}")
             },
-            egui::FontId::proportional(10.),
+            egui::FontId::proportional(12.),
             TEXT2,
         );
     }
@@ -637,7 +836,9 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
         let raw = source
             .and_then(|v| auto_curves::at(&v.hz, &v.raw, f))
             .or_else(|| {
-                if source.is_some() {
+                if lab.imitate {
+                    crate::matching::value(&lab.source_curve.values, f)
+                } else if source.is_some() {
                     None
                 } else {
                     lab.file_measurement
@@ -647,6 +848,8 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             });
         let goal = if let Some(v) = source {
             auto_curves::at(&v.hz, &v.target, f)
+        } else if lab.imitate {
+            crate::matching::value(&lab.goal_curve.values, f)
         } else if let Some(v) = &lab.file_target {
             auto_curves::at(&v.data.frequency, &v.data.raw, f)
         } else {
@@ -670,11 +873,19 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             (!original.is_empty()).then(|| eq_curve::response_db(original, 0., f)),
         ]
     };
+    let mut mse = [0_f64; 2];
+    let mut samples = 0;
     let mut pts: [Vec<egui::Pos2>; 5] = Default::default();
     for step in 0..=256 {
         let t = step as f32 / 256.;
         let hz = 20. * 1000_f64.powf(t as f64);
-        for (i, v) in value_at(hz).into_iter().enumerate() {
+        let values = value_at(hz);
+        if let [Some(raw), Some(target), _, Some(after), _] = values {
+            mse[0] += (raw - target).powi(2);
+            mse[1] += (after - target).powi(2);
+            samples += 1;
+        }
+        for (i, v) in values.into_iter().enumerate() {
             if lab.visible[i] {
                 if let Some(y) = v {
                     pts[i].push(egui::pos2(
@@ -685,7 +896,17 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             }
         }
     }
-    for (i, points) in pts.into_iter().enumerate() {
+    for i in [0, 2, 3, 4, 1] {
+        let points = std::mem::take(&mut pts[i]);
+        if i == 1 && source.is_some() && points.len() > 1 {
+            p.with_clip_rect(r).extend(egui::Shape::dashed_line(
+                &points,
+                egui::Stroke::new(1.8, palette[i]),
+                6.,
+                5.,
+            ));
+            continue;
+        }
         if points.len() > 1 {
             p.with_clip_rect(r).add(egui::Shape::line(
                 points,
@@ -749,10 +970,21 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
         });
     }
 
-    if original.is_empty() {
-        ui.label(label("设备：暂无已启用的 K17 预设回读。"));
+    if samples > 0 && lab.imitate {
+        ui.label(
+            RichText::new(format!(
+                "频响均方根误差    {:.2} → {:.2} dB",
+                (mse[0] / samples as f64).sqrt(),
+                (mse[1] / samples as f64).sqrt()
+            ))
+            .size(14.)
+            .color(TEXT2),
+        )
+        .on_hover_text("20 Hz 至 20 kHz，按对数频率等距采样。虚线为目标。");
+    } else if original.is_empty() {
+        ui.label(label("设备曲线等待串口回读"));
     }
-    if source.is_none() {
+    if source.is_none() && !lab.imitate {
         ui.label(label(
             "当前仅预览参考数据；运行自动 EQ 后显示生成的 PEQ 及其均衡后曲线。",
         ));
@@ -935,6 +1167,13 @@ impl StudioApp {
     pub fn catalog_ui(&mut self, ui: &mut Ui, start: &mut bool) {
         let lab = &mut self.lab;
         let old = lab.tuning;
+        let old_mode = (
+            lab.imitate,
+            lab.reference.name.clone(),
+            lab.reference.source.clone(),
+            lab.reference.rig.clone(),
+            lab.reference.count,
+        );
         let old_files = lab.file_revision;
         let prev = (
             self.ae_name.clone(),
@@ -949,13 +1188,15 @@ impl StudioApp {
             ui.label(label("正在计算，完成后可搜索或选择新型号。"));
         }
         ui.add_enabled_ui(!self.ae_busy, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut lab.local, false, "在线 AutoEQ");
-                ui.selectable_value(&mut lab.local, true, "本地预设");
-                ui.hyperlink_to(
-                    "飞傲自动 EQ",
-                    "https://fiiocontrol.fiio.com/equalizer/auto-eq",
-                );
+            ui.horizontal_wrapped(|ui|{
+                for (i,name) in ["耳机模拟","目标模板","本地预设"].iter().enumerate(){
+                    let active=if lab.local{2}else if lab.imitate{0}else{1};
+                    if ui.add_sized([98.,34.],egui::Button::selectable(i==active,RichText::new(*name).size(15.))).clicked(){
+                        lab.local=i==2;lab.imitate=i==0;
+                    }
+                }
+                ui.label(label(&format!("{} 款耳机  ·  {} 条测量",lab.entries.len(),crate::matching::count())));
+                ui.hyperlink_to("官网","https://fiiocontrol.fiio.com/equalizer/auto-eq");
             });
             ui.add_space(9.);
             if lab.local {
@@ -1035,118 +1276,49 @@ impl StudioApp {
                 return;
             }
             let total = ui.available_width();
-            let w = ((total-12.) / 3.).max(242.).min(total*0.49);
+            let w = ((total-18.) / 3.).clamp(270.,410.).min(total*0.49);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
                     egui::vec2(w, 0.),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         ui.set_width(w);
-                        ui.spacing_mut().item_spacing = egui::vec2(6., 5.);
-                        ui.horizontal_wrapped(|ui|{ ui.label(title("耳机测量"));
-                            if ui.small_button("导入测量文件…").on_hover_text("打开本地 CSV 或 TXT，只在点击发送并计算时上传数值").clicked(){lab.import_file(true);}
+                        ui.spacing_mut().item_spacing=egui::vec2(7.,7.);
+                        ui.spacing_mut().button_padding=egui::vec2(8.,5.);
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(title(if lab.imitate{"我的耳机"}else{"耳机测量"}));
+                            if !lab.imitate&&ui.small_button("导入测量文件…").clicked(){lab.import_file(true);}
                         });
-
-                        // Keep search outside the popup. It is always visible, accepts normal
-                        // keyboard/IME input, and shows results directly while the user types.
-                        let mut reset_scroll = false;
-                        ui.horizontal(|ui| {
-                            let field = ui.add_sized(
-                                [(w - 53.).max(80.), 26.],
-                                egui::TextEdit::singleline(&mut lab.query)
-                                    .id_salt("autoeq-model-search")
-                                    .hint_text("搜索耳机型号、品牌或来源（如 HD600）"),
-                            );
-                            reset_scroll = field.changed();
-                            if ui.add_enabled(!lab.query.is_empty(), egui::Button::new("清空")).clicked() {
-                                lab.query.clear();
-                                reset_scroll = true;
-                                field.request_focus();
-                            }
-                        });
-
-                        let mut chosen: Option<HeadphoneMatch> = None;
-                        if lab.query.trim().is_empty() {
-                            ui.label(label(&format!("{} 款耳机 · 展开选择型号", lab.entries.len())));
-                            egui::ComboBox::from_id_salt("headphones")
-                                .width(w)
-                                .selected_text(lab.file_measurement.as_ref().map_or(self.ae_name.as_str(),|v|&v.name))
-                                .show_ui(ui, |ui| {
-                                    let keys: Vec<_> = lab.entries.keys().collect();
-                                    egui::ScrollArea::vertical().id_salt("headphone-catalog").max_height(190.).show_rows(
-                                        ui,24.,keys.len(),|ui,range| {
-                                            for i in range {
-                                                let name = keys[i];
-                                                let row = ui.add_sized(
-                                                    [ui.available_width(),24.],
-                                                    egui::Button::selectable(*name==self.ae_name,name)
-                                                        .wrap_mode(egui::TextWrapMode::Truncate)
-                                                ).on_hover_text(name);
-                                                if row.clicked() {
-                                                    chosen=Some(HeadphoneMatch{name:name.clone(),measurement:None});
-                                                    ui.close();
-                                                }
-                                            }
-                                        }
-                                    );
-                                });
-                        } else {
-                            if reset_scroll { lab.search_hovered=None; }
-                            lab.find_headphones();
-                            ui.label(label(&format!("{} / {} 个匹配 · 点击型号选择", lab.search_results.len(),lab.entries.len())));
-                            if lab.search_results.is_empty() {
-                                ui.colored_label(AMBER, "暂无匹配。请试耳机英文品牌、完整型号，或导入测量 CSV。");
-                            } else {
-                                let mut list = egui::ScrollArea::vertical().id_salt("headphone-search-results")
-                                    .max_height(168.).auto_shrink([false,true]);
-                                if reset_scroll { list = list.vertical_scroll_offset(0.); }
-                                list.show_rows(ui, 24., lab.search_results.len(), |ui, range| {
-                                    for i in range {
-                                        let item = &lab.search_results[i];
-                                        let response = ui.add_sized(
-                                            [ui.available_width(),24.],
-                                            egui::Button::selectable(item.name==self.ae_name,&item.name)
-                                                .wrap_mode(egui::TextWrapMode::Truncate)
-                                        ).on_hover_text(&item.name);
-                                        if response.hovered() { lab.search_hovered=Some(item.name.clone()); }
-                                        if response.clicked() { chosen=Some(item.clone()); }
-                                    }
-                                });
-                            }
-                            if let Some(full)=&lab.search_hovered { ui.add(egui::Label::new(label(&format!("完整型号：{full}"))).wrap()); }
-                            ui.label(label(&format!("当前：{}",lab.file_measurement.as_ref().map_or(self.ae_name.as_str(),|v|v.name.as_str()))));
-                        }
-                        if let Some(item) = chosen {
-                            if let Some(ms) = lab.entries.get(&item.name) {
-                                if let Some(m)=pick_measurement(ms,&self.ae_source,&self.ae_rig,item.measurement,item.name==self.ae_name) {
-                                    if lab.file_measurement.take().is_some(){lab.file_revision=lab.file_revision.wrapping_add(1);}
-                                    self.ae_name = item.name;
-                                    self.ae_source = m.source.clone();
-                                    self.ae_rig = m.rig.clone();
-                                    lab.query.clear();
-                                }
-                            }
-                        }
-
-                        if let Some(file)=&lab.file_measurement {ui.label(label(&format!("本地测量 · {} 个频点",file.data.frequency.len())));}else{egui::ComboBox::from_id_salt("measurement")
-                            .width(w)
-                            .selected_text(format!("{} · {}", self.ae_source, self.ae_rig))
-                            .show_ui(ui, |ui| {
-                                if let Some(ms) = lab.entries.get(&self.ae_name) {
-                                    for m in ms {
-                                        if ui
-                                            .selectable_label(
-                                                m.source == self.ae_source && m.rig == self.ae_rig,
-                                                format!("{} · {} · {}", m.source, m.rig, m.form),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.ae_source = m.source.clone();
-                                            self.ae_rig = m.rig.clone();
-                                        }
-                                    }
+                        let file=if lab.imitate{None}else{lab.file_measurement.as_ref().map(|f|f.name.as_str())};
+                        let picked=ui.push_id("from",|ui| lab.picker.show(ui,&lab.entries,&mut self.ae_name,&mut self.ae_source,&mut self.ae_rig,file)).inner;
+                        if picked&&!lab.imitate&&lab.file_measurement.take().is_some(){lab.file_revision+=1;}
+                        ui.add_space(6.);
+                        if lab.imitate{
+                            let to=&mut lab.reference;
+                            ui.horizontal(|ui|{
+                                ui.label(title("模拟另一款耳机"));
+                                if ui.button("互换").clicked(){
+                                    std::mem::swap(&mut self.ae_name,&mut to.name);
+                                    std::mem::swap(&mut self.ae_source,&mut to.source);
+                                    std::mem::swap(&mut self.ae_rig,&mut to.rig);
+                                    lab.picker.query.clear();to.picker.query.clear();
                                 }
                             });
+                            ui.push_id("to",|ui|to.picker.show(ui,&lab.entries,&mut to.name,&mut to.source,&mut to.rig,None));
+                            lab.source_curve.select(&lab.entries,&self.ae_name,&self.ae_source,&self.ae_rig);
+                            lab.goal_curve.select(&lab.entries,&to.name,&to.source,&to.rig);
+                            let valid=self.ae_name!=to.name&&!self.ae_name.is_empty()&&!to.name.is_empty();
+                            let online=lab.source_curve.values.is_empty()||lab.goal_curve.values.is_empty();
+                            ui.add_space(6.);
+                            ui.horizontal_wrapped(|ui|{
+                                ui.label("PEQ 段数");
+                                ui.add(egui::DragValue::new(&mut to.count).range(1..=31));
+                                if ui.add_enabled(valid,primary_button(if online{"联网获取并模拟"}else{"生成模拟 EQ"})).clicked(){*start=true;}
+                            });
+                            if !valid {ui.colored_label(AMBER,if self.ae_name==to.name{"请选择两款不同的耳机"}else{"测量缺失，无法模拟"});}
+                            else if self.ae_rig.trim()!=to.rig.trim() {ui.colored_label(AMBER,"测量夹具不同，建议优先选择相同夹具。");}
+                            ui.label(label(if online{"将向 AutoEq 查询缺失的型号、来源与夹具"}else{"离线计算 · 1 kHz 对齐 · 仅拟合频响"}));
+                            return;
                         }
                         ui.horizontal_wrapped(|ui|{ui.label(title("目标曲线")); if ui.small_button("导入目标文件…").on_hover_text("打开本地 CSV 或 TXT；仅发送数值，不发送文件名和路径").clicked(){lab.import_file(false);} });
                         egui::ComboBox::from_id_salt("target-curve")
@@ -1194,7 +1366,7 @@ impl StudioApp {
                             ui.checkbox(&mut self.remote.prefs.shelves, "8 峰 + 高低架")
                                 .on_hover_text("取消后使用十段图示 EQ");
                         });
-                        controls(ui, &mut lab.tuning);
+                        ui.collapsing("精细调节 · 增益、平滑与过渡频率",|ui|controls(ui,&mut lab.tuning));
                     },
                 );
                 ui.vertical(|ui| {
@@ -1204,12 +1376,20 @@ impl StudioApp {
                         lab,
                         &self.ae_target,
                         if self.online && self.k17 && self.peq_switch {&self.original} else {&[]},
-                        390.,
+                        (ui.clip_rect().height()*0.55).clamp(310.,470.),
                     );
                 });
             });
         });
-        if old_files != lab.file_revision
+        if old_mode
+            != (
+                lab.imitate,
+                lab.reference.name.clone(),
+                lab.reference.source.clone(),
+                lab.reference.rig.clone(),
+                lab.reference.count,
+            )
+            || old_files != lab.file_revision
             || old != lab.tuning
             || prev
                 != (
@@ -1224,8 +1404,12 @@ impl StudioApp {
             self.ae_result = None;
             self.ae_error = None;
             lab.clear_result();
-            lab.due = (!lab.local && lab.file_measurement.is_none() && lab.file_target.is_none())
-                .then(|| std::time::Instant::now() + std::time::Duration::from_millis(600));
+            lab.due = (!lab.local
+                && !lab.imitate
+                && !old_mode.0
+                && lab.file_measurement.is_none()
+                && lab.file_target.is_none())
+            .then(|| std::time::Instant::now() + std::time::Duration::from_millis(600));
         }
         if let Some(time) = lab.due {
             if *start || std::time::Instant::now() >= time {
@@ -1251,59 +1435,59 @@ impl StudioApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Headless egui event integration. It uses a fake in-memory pref to force MOCK;
+    // this test cannot open a serial/HID/LAN device or send a real AutoEq request.
+    struct MockPrefs;
+    impl eframe::Storage for MockPrefs {
+        fn get_string(&self, key: &str) -> Option<String> {
+            match key {
+                "studio21" => Some(
+                    serde_json::json!(["AutoEq", "Mock", "", 57600, 256, [], [], 1.0, "QA"])
+                        .to_string(),
+                ),
+                "k17_ip" => Some("127.0.0.1".into()),
+                _ => None,
+            }
+        }
+        fn set_string(&mut self, _: &str, _: String) {}
+        fn remove_string(&mut self, _: &str) {}
+        fn flush(&mut self) {}
+    }
+    fn frame(
+        ctx: &egui::Context,
+        app: &mut StudioApp,
+        events: Vec<egui::Event>,
+    ) -> (egui::FullOutput, bool) {
+        let mut start = false;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 960.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| app.catalog_ui(ui, &mut start),
+        );
+        (output, start)
+    }
+    fn click(
+        ctx: &egui::Context,
+        app: &mut StudioApp,
+        pos: egui::Pos2,
+    ) -> (egui::FullOutput, bool) {
+        let event = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = frame(ctx, app, vec![egui::Event::PointerMoved(pos), event(true)]);
+        frame(ctx, app, vec![event(false)])
+    }
     #[test]
     fn visible_headphone_search_accepts_keyboard_and_selects_exact_public_model() {
-        // Headless egui event integration. It uses a fake in-memory pref to force MOCK;
-        // this test cannot open a serial/HID/LAN device or send a real AutoEq request.
-        struct MockPrefs;
-        impl eframe::Storage for MockPrefs {
-            fn get_string(&self, key: &str) -> Option<String> {
-                match key {
-                    "studio21" => Some(
-                        serde_json::json!(["AutoEq", "Mock", "", 57600, 256, [], [], 1.0, "QA"])
-                            .to_string(),
-                    ),
-                    "k17_ip" => Some("127.0.0.1".into()),
-                    _ => None,
-                }
-            }
-            fn set_string(&mut self, _: &str, _: String) {}
-            fn remove_string(&mut self, _: &str) {}
-            fn flush(&mut self) {}
-        }
-        fn frame(
-            ctx: &egui::Context,
-            app: &mut StudioApp,
-            events: Vec<egui::Event>,
-        ) -> (egui::FullOutput, bool) {
-            let mut start = false;
-            let output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280., 960.),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| app.catalog_ui(ui, &mut start),
-            );
-            (output, start)
-        }
-        fn click(
-            ctx: &egui::Context,
-            app: &mut StudioApp,
-            pos: egui::Pos2,
-        ) -> (egui::FullOutput, bool) {
-            let event = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            let _ = frame(ctx, app, vec![egui::Event::PointerMoved(pos), event(true)]);
-            frame(ctx, app, vec![event(false)])
-        }
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -1326,7 +1510,7 @@ mod tests {
         let _ = click(&ctx, &mut app, pos);
         let before = app.ae_name.clone();
         let (mut out, started) = frame(&ctx, &mut app, vec![egui::Event::Text("WH1000XM5".into())]);
-        assert_eq!(app.lab.query, "WH1000XM5");
+        assert_eq!(app.lab.picker.query, "WH1000XM5");
         assert_eq!(app.ae_name, before);
         assert!(!started && !app.ae_busy && app.lab.due.is_none());
         let row = out
@@ -1342,7 +1526,7 @@ mod tests {
         let pos = egui::pos2(((r.x0 + r.x1) * 0.5) as f32, ((r.y0 + r.y1) * 0.5) as f32);
         let _ = click(&ctx, &mut app, pos);
         assert_eq!(app.ae_name, "Sony WH-1000XM5");
-        assert!(app.lab.query.is_empty());
+        assert!(app.lab.picker.query.is_empty());
         assert!(app.lab.entries[&app.ae_name]
             .iter()
             .any(|m| m.source == app.ae_source && m.rig == app.ae_rig));
@@ -1598,4 +1782,176 @@ mod tests {
         let v: Prefs = serde_json::from_str(&s).unwrap();
         assert!(!v.ask[1] && v.ask[0])
     }
+
+    #[test]
+    fn search_and_hover_properties() {
+        let l = Lab::default();
+        for name in l.entries.keys() {
+            let key = headphone_key(name);
+            assert_eq!(key, headphone_key(&format!("  {name}—— ")));
+        }
+        for mask in 0..32 {
+            let enabled = std::array::from_fn(|i| mask & (1 << i) != 0);
+            let lines = hover_lines(400., [None; 5], enabled);
+            assert_eq!(lines.len(), enabled.iter().filter(|v| **v).count() + 1);
+            assert!(lines.iter().skip(1).all(|v| v.1.contains("无数据")));
+        }
+    }
+    #[test]
+    fn all_settings_masks_roundtrip() {
+        for mask in 0..64 {
+            let mut p = Prefs::default();
+            p.ask = std::array::from_fn(|i| mask & (1 << i) != 0);
+            let q: Prefs = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+            assert_eq!(q.ask, p.ask);
+        }
+    }
+
+    #[test]
+    fn catalog_identity_and_pair_error() {
+        let mut lab = Lab::default();
+        let mut row = 0;
+        for ms in lab.entries.values() {
+            for m in ms {
+                assert_eq!(m.row, row);
+                row += 1;
+            }
+        }
+        assert_eq!(row, crate::matching::count());
+        for (a, b) in [
+            ("Sennheiser HD 600", "Sennheiser HD 650"),
+            ("Sennheiser HD 650", "Sennheiser HD 600"),
+            ("Sony WH-1000XM4", "Sony WH-1000XM5"),
+        ] {
+            let mut traces = vec![];
+            for name in [a, b] {
+                let m = &lab.entries[name][0];
+                lab.source_curve
+                    .select(&lab.entries, name, &m.source, &m.rig);
+                traces.push(lab.source_curve.values.clone());
+            }
+            let start = std::time::Instant::now();
+            let resp = crate::matching::fit(traces[0].clone(), traces[1].clone(), 10).unwrap();
+            let elapsed = start.elapsed();
+            let v = ResponseCurves::from_json(&resp.fr).unwrap();
+            let error = |after: bool| {
+                (v.raw
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| (x - v.target[i] + if after { v.peq[i] } else { 0. }).powi(2))
+                    .sum::<f64>()
+                    / v.hz.len() as f64)
+                    .sqrt()
+            };
+            println!(
+                "{a} -> {b} RMS {:.3} -> {:.3} dB in {elapsed:?}",
+                error(false),
+                error(true)
+            );
+            assert!(error(true) < error(false));
+        }
+    }
+
+    #[test]
+    fn offline_pair_swap_generate_and_import_without_device() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let storage = MockPrefs;
+        cc.storage = Some(&storage);
+        let mut app = StudioApp::new(&cc);
+        assert!(!app.k17);
+
+        fn press(ctx: &egui::Context, app: &mut StudioApp, label: &str) -> bool {
+            let _ = frame(ctx, app, vec![]);
+            let tree = frame(ctx, app, vec![])
+                .0
+                .platform_output
+                .accesskit_update
+                .unwrap();
+            let r = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(label))
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .1
+                .bounds()
+                .unwrap();
+            click(
+                ctx,
+                app,
+                egui::pos2(((r.x0 + r.x1) / 2.) as f32, ((r.y0 + r.y1) / 2.) as f32),
+            )
+            .1
+        }
+        assert!(!press(&ctx, &mut app, "耳机模拟"));
+        assert!(app.lab.imitate && app.lab.due.is_none());
+        let a = app.ae_name.clone();
+        let b = app.lab.reference.name.clone();
+        assert_ne!(a, b);
+        let original = app.bands.clone();
+        for n in [1, 10, 31] {
+            app.lab.reference.count = n;
+            assert!(!press(&ctx, &mut app, "互换"));
+            assert_eq!(app.ae_name, b);
+            assert_eq!(app.lab.reference.name, a);
+            assert!(app.ae_result.is_none() && app.lab.due.is_none());
+            assert!(press(&ctx, &mut app, "生成模拟 EQ"));
+            assert!(app.lab.imitate);
+            app.start_autoeq(&ctx);
+            for _ in 0..200 {
+                app.poll_autoeq();
+                if !app.ae_busy {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(app.ae_result.is_some(), "{:?}", app.ae_error);
+            assert_eq!(app.lab.draft.len(), n);
+            assert_eq!(app.bands, original);
+            assert!(app.pending.is_none());
+            if n == 31 {
+                app.k17 = true;
+                app.apply_autoeq();
+                assert!(app.bands_dirty && app.pending.is_none());
+                assert_eq!(app.bands, app.lab.draft);
+            } else {
+                assert!(!press(&ctx, &mut app, "互换"));
+                assert_eq!(app.ae_name, a);
+                assert!(app.ae_result.is_none() && app.lab.draft.is_empty());
+            }
+        }
+    }
+}
+
+pub fn resolve_measurement(
+    values: Vec<f64>,
+    [name, source, rig]: [String; 3],
+) -> Result<Vec<f64>, String> {
+    if !values.is_empty() {
+        return Ok(values);
+    }
+    let data = fiio_control_rs::autoeq::measurement(&name, &source, &rig)
+        .map_err(|e| format!("{name}: {e}"))?;
+    let f = &data.frequency;
+    let last = f[f.len() - 1];
+    if f[0] > 21. || last < 19500. || data.raw.iter().any(|v| v.abs() > 1000.) {
+        return Err(format!("{name} 测量范围异常"));
+    }
+    let mut curve = (0..crate::matching::N)
+        .map(|i| auto_curves::at(f, &data.raw, crate::matching::hz(i).clamp(f[0], last)))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("无效频响")?;
+    let center = crate::matching::value(&curve, 1000.).ok_or("无法对齐曲线")?;
+    for x in &mut curve {
+        *x -= center;
+    }
+    Ok(curve)
+}
+#[test]
+#[ignore = "uses AutoEq HTTPS"]
+fn live_missing_pair() {
+    let get =
+        |n: &str| resolve_measurement(vec![], [n.into(), "crinacle".into(), "711".into()]).unwrap();
+    assert!(crate::matching::fit(get("1Custom SA02"), get("1Custom SA03"), 10).is_ok());
 }

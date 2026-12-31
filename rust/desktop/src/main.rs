@@ -3,6 +3,7 @@ mod app;
 mod custom_eq;
 mod desk;
 mod eq_curve;
+mod matching;
 mod pages;
 mod remote;
 mod studio;
@@ -46,6 +47,7 @@ fn profile_path() -> Option<PathBuf> {
     }
     let next = eframe::storage_dir(APP_ID)?.join("app.ron");
     for id in [
+        concat!("FIIO Control Studio ", env!("CARGO_PKG_VERSION")),
         "FIIO Control Studio 2.3.0",
         "FIIO Control Studio 2.2.2",
         "FIIO Control Studio 2.2.1",
@@ -76,8 +78,13 @@ fn load_icon() -> Option<std::sync::Arc<egui::IconData>> {
 }
 
 fn main() -> eframe::Result<()> {
+    let size = if cfg!(feature = "review") && std::env::var_os("FIIO_SMALL").is_some() {
+        [940., 650.]
+    } else {
+        [1360., 900.]
+    };
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1360.0, 900.0])
+        .with_inner_size(size)
         .with_min_inner_size([940.0, 650.0])
         .with_title(APP_ID)
         .with_app_id(APP_ID);

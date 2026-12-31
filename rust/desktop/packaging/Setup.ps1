@@ -1,8 +1,8 @@
 ﻿param([string]$Action)
 $ErrorActionPreference = 'Stop'
 if ($Action -notin @('Install','Uninstall','Verify')) { throw 'Specify Install, Uninstall or Verify explicitly.' }
-$name = 'FIIO Control Studio 2.3.1'
-$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FIIO-Control-Studio-231'
+$name = 'FIIO Control Studio 2.4.0'
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FIIO-Control-Studio-240'
 $payload = @('FIIO-Control-Studio.exe','README.md','Setup.ps1','Install.bat','Uninstall.bat')
 $manifest = 'SHA256SUMS.txt'
 $files = $payload + $manifest
@@ -45,9 +45,9 @@ if ($install) {
 }
 $previous = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).InstallLocation
 if ($previous -and $dest -ne $previous) { throw "This version already has an installation at $previous." }
-if (!$install -and (!$previous -or (Split-Path -Leaf $dest) -ne $name)) { throw 'No matching 2.3.1 installation.' }
+if (!$install -and (!$previous -or (Split-Path -Leaf $dest) -ne $name)) { throw 'No matching 2.4.0 installation.' }
 $exe = Join-Path $dest $payload[0]
-if (Get-Process -Name FIIO-Control-Studio -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) { throw 'Close 2.3.1 before continuing.' }
+if (Get-Process -Name FIIO-Control-Studio -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) { throw 'Close 2.4.0 before continuing.' }
 $ws = New-Object -ComObject WScript.Shell
 $links = foreach ($folder in 'Desktop','Programs') { Join-Path ([Environment]::GetFolderPath($folder)) "$name.lnk" }
 if ($install) {
@@ -58,7 +58,7 @@ if ($install) {
     if (!$previous) { throw "Destination already exists: $dest. No files overwritten." }
     Verify-Payload $dest
     foreach ($file in $files) {
-      if ((Get-StudioHash (Join-Path $dest $file)) -ne (Get-StudioHash (Join-Path $PSScriptRoot $file))) { throw "Existing 2.3.1 differs; no overwrite: $file" }
+      if ((Get-StudioHash (Join-Path $dest $file)) -ne (Get-StudioHash (Join-Path $PSScriptRoot $file))) { throw "Existing 2.4.0 differs; no overwrite: $file" }
     }
   } else {
     [void][IO.Directory]::CreateDirectory($dest)
@@ -67,7 +67,7 @@ if ($install) {
   }
 
   [void](New-Item -Path $key -Force)
-  $values = @{DisplayName=$name;DisplayVersion='2.3.1';InstallLocation=$dest;DisplayIcon=$exe;UninstallString=('"'+(Join-Path $dest 'Uninstall.bat')+'"')}
+  $values = @{DisplayName=$name;DisplayVersion='2.4.0';InstallLocation=$dest;DisplayIcon=$exe;UninstallString=('"'+(Join-Path $dest 'Uninstall.bat')+'"')}
   foreach ($k in $values.Keys) { Set-ItemProperty -LiteralPath $key -Name $k -Value $values[$k] }
   foreach ($link in $links) { $sc=$ws.CreateShortcut($link);$sc.TargetPath=$exe;$sc.WorkingDirectory=$dest;$sc.IconLocation="$exe,0";$sc.Save() }
   Write-Host "Installed separately to $dest"
@@ -76,5 +76,5 @@ if ($install) {
   foreach ($file in $files) { $path=Join-Path $dest $file; if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path } }
   Remove-Item -LiteralPath $key
   if (!(Get-ChildItem -LiteralPath $dest -Force)) { [IO.Directory]::Delete($dest) }
-  Write-Host '2.3.1 removed. Preferences and other versions retained.'
+  Write-Host '2.4.0 removed. Preferences and other versions retained.'
 }

@@ -15,8 +15,8 @@ pub const LINE: Color32 = Color32::from_rgb(38, 42, 55);
 pub const LINE_SOFT: Color32 = Color32::from_rgb(30, 33, 44);
 pub const TEXT: Color32 = Color32::from_rgb(242, 244, 248);
 pub const TEXT2: Color32 = Color32::from_rgb(196, 201, 214);
-pub const MUTED: Color32 = Color32::from_rgb(136, 142, 158);
-pub const DIM: Color32 = Color32::from_rgb(92, 98, 114);
+pub const MUTED: Color32 = Color32::from_rgb(169, 177, 193);
+pub const DIM: Color32 = Color32::from_rgb(144, 153, 171);
 pub const RED: Color32 = Color32::from_rgb(219, 25, 63);
 pub const RED2: Color32 = Color32::from_rgb(255, 59, 95);
 pub const GREEN: Color32 = Color32::from_rgb(79, 209, 161);
@@ -112,7 +112,7 @@ pub fn install_style(ctx: &egui::Context) {
     );
     style
         .text_styles
-        .insert(TextStyle::Body, FontId::new(14.0, FontFamily::Proportional));
+        .insert(TextStyle::Body, FontId::new(15.0, FontFamily::Proportional));
     style.text_styles.insert(
         TextStyle::Button,
         FontId::new(13.5, FontFamily::Proportional),
@@ -157,7 +157,7 @@ pub fn title(text: &str) -> RichText {
 }
 
 pub fn label(text: &str) -> RichText {
-    RichText::new(text).size(12.0).color(MUTED)
+    RichText::new(text).size(13.5).color(MUTED)
 }
 
 pub fn primary_button(text: &str) -> egui::Button<'static> {
