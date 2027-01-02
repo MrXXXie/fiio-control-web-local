@@ -1,28 +1,36 @@
-# FiiO Control Studio 2.4.0
+# FiiO Control Studio 2.5.0
 
-面向 **FiiO K17** 的非官方 Windows x64 桌面控制台。电脑通过局域网直连 K17，使用 RS232 串口读写 PEQ。无需手机或 ADB。
+面向 **FiiO K17** 的非官方 Windows x64 桌面控制台。电脑通过局域网直连 K17，用 RS232 串口读写 PEQ。无需手机或 ADB。
 
-[下载 2.4.0 预发行版](https://github.com/MrXXXie/fiio-control-web-local/releases/tag/v2.4.0) · [查看 Rust 源码](https://github.com/MrXXXie/fiio-control-web-local/tree/release/v2.4.0-rust/rust) · [更新记录](https://github.com/MrXXXie/fiio-control-web-local/blob/v2.4.0/docs/release-v2.4.0.md)
+[下载 2.5.0 预发行版](https://github.com/MrXXXie/fiio-control-web-local/releases/tag/v2.5.0) · [查看 Rust 源码](https://github.com/MrXXXie/fiio-control-web-local/tree/release/v2.5.0-rust/rust) · [更新记录](https://github.com/MrXXXie/fiio-control-web-local/blob/v2.5.0/docs/release-v2.5.0.md)
+
+## 对比两份 PEQ 草稿
+
+在「均衡器 PEQ」里，A 和 B 从相同的曲线开始。先调 A，再点 B 查看原始曲线。红色实线显示当前草稿，蓝色虚线显示另一份有差异的草稿。把指针移动到曲线图空白处，可查看该频率下的增益差。
+
+![31 段 PEQ 的 A/B 曲线、合成峰值及建议前级，模拟设备截图](https://raw.githubusercontent.com/MrXXXie/fiio-control-web-local/v2.5.0/docs/eq-250.png)
+
+- **编辑**　拖动频点调整频率和增益。悬停在频点上滚轮调 Q，按住 Shift 可按 0.01 微调。点展开图标放大频响图。
+- **撤销**　两侧各保留 64 步历史。用 Ctrl+Z 撤销，Ctrl+Y 重做。「A → B」会覆盖 B，可切到 B 撤销覆盖。
+- **导出**　「复制 APO」把建议前级和滤波器参数复制为 Equalizer APO 文本。避免在电脑和 K17 上重复应用同一套 EQ。
+
+A/B 切换只改变预览。合成峰值和建议前级按 48 kHz 估算，前级不会自动应用。需要写入时，请先读取设备并确认自定义槽位，再编辑并点击「保存到设备」。重读、重新连接或退出会清除本次草稿和历史。
 
 ## 让一副耳机模拟另一副耳机
 
-在 **AutoEQ 调音 → 耳机模拟** 中，把正在使用的耳机选为「我的耳机」，再选择想模拟的另一款。建议两侧使用相同的测量夹具。
+打开「AutoEQ 调音 → 耳机模拟」，分别选择手中的耳机和想模拟的另一款耳机，尽量采用相同测量夹具。选好 1–31 段后生成曲线，检查误差，再按需导入均衡器草稿。
 
-![HD 600 模拟 HD 650 的频响与均衡器曲线，模拟设备截图](https://raw.githubusercontent.com/MrXXXie/fiio-control-web-local/v2.4.0/docs/match-240.png)
+![HD 600 模拟 HD 650 的频响与均衡器曲线，模拟设备截图](https://raw.githubusercontent.com/MrXXXie/fiio-control-web-local/v2.5.0/docs/match-250.png)
 
-图中用 10 段 PEQ 让 HD 600 接近 HD 650。两条曲线在 1 kHz 对齐后，均方根误差从 0.87 dB 降至 0.25 dB。这是所选测量数据的计算结果，实际听感还受佩戴、耳垫和个体差异影响。
+图中用 10 段 PEQ 让 HD 600 接近 HD 650。两条曲线在 1 kHz 对齐后，频响均方根误差从 0.87 dB 降至 0.25 dB。实际听感还受佩戴、耳垫和个体差异影响。
 
-1. 在 1–31 段之间选择段数，点击「生成模拟 EQ」。可交换两款耳机，反向计算。
-2. 对比原始、目标和模拟后的曲线，检查建议前级。点「导入均衡器草稿」后仍可调整参数。
-3. 需要写入时，先通过串口读取设备，确认自定义槽位，再保存并核对回读。仅预览或导入草稿不会改动设备。
-
-**公开版曲线库**含 6,033 款耳机、8,840 个测量选项和 11 条目标模板。6,804 条测量可离线模拟。其余 2,036 个选项需点击「联网获取并模拟」，向 AutoEq 查询缺失项的型号、来源和夹具。目标模板的在线计算会发送所选参数和已导入的曲线数值，请勿提交敏感数据。
+**公开版曲线库**含 6,033 款耳机、8,840 个测量选项和 11 条目标模板。6,804 条测量可离线模拟，另外 2,036 项需点击「联网获取并模拟」向 AutoEq 查询型号、来源和夹具。目标模板的在线计算会发送所选参数和已导入的曲线数值，请勿提交敏感数据。
 
 ## 安装与源码
 
-请在发布页核对 ZIP 的 SHA-256。EXE 和安装脚本使用构建者本地证书签名，其他电脑可能不信任。请勿降低系统安全设置。详见 [安装说明、签名与构建步骤](https://github.com/MrXXXie/fiio-control-web-local/blob/v2.4.0/README.md)。
+在发布页核对 ZIP 的 SHA-256。EXE 和安装脚本使用构建者本地证书签名，其他电脑可能不信任。请勿降低系统安全设置。参阅[安装说明、签名与构建步骤](https://github.com/MrXXXie/fiio-control-web-local/blob/v2.5.0/README.md)。
 
-当前 main 分支保留 2.2.2 的源码。要构建 2.4.0，请检出 `v2.4.0` 或 `release/v2.4.0-rust`。
+`main` 保留 2.2.2 的源码。要构建 2.5.0，请检出 `v2.5.0` 或 `release/v2.5.0-rust`。
 
 <details>
 <summary>历史版本 2.2.2 的说明和验收记录</summary>
