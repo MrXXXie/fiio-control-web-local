@@ -48,15 +48,16 @@ fn channel(ui: &mut Ui, r: Rect, i: usize, b: &mut PeqBand, sel: &mut Option<usi
         }
     }
     let paint = ui.painter();
-    paint.vline(
-        axis,
-        y(12.)..=y(-24.),
-        Stroke::new(5., Color32::from_gray(70)),
+    paint.rect_filled(
+        Rect::from_min_max(r.min - vec2(5., 0.), r.max - vec2(17., 0.)),
+        8,
+        if on { alpha(RED2, 20) } else { CARD },
     );
+    paint.vline(axis, y(12.)..=y(-24.), Stroke::new(4., LINE));
     paint.vline(
         axis,
         y(0.).min(y(b.gain))..=y(0.).max(y(b.gain)),
-        Stroke::new(5., RED),
+        Stroke::new(4., RED2),
     );
     for db in [-24, -18, -12, -6, 0, 6, 12] {
         paint.text(
@@ -72,8 +73,8 @@ fn channel(ui: &mut Ui, r: Rect, i: usize, b: &mut PeqBand, sel: &mut Option<usi
         );
     }
     let knob = pos2(axis, y(b.gain));
-    paint.circle_filled(knob, 8., TEXT);
-    paint.circle_stroke(knob, 8., Stroke::new(2., RED));
+    paint.circle_filled(knob, 8., if on { RED2 } else { TEXT });
+    paint.circle_stroke(knob, 8., Stroke::new(2., if on { TEXT } else { CARD3 }));
     if ui
         .place(
             at(4., 0., 33., 25.),
@@ -100,7 +101,7 @@ fn channel(ui: &mut Ui, r: Rect, i: usize, b: &mut PeqBand, sel: &mut Option<usi
         let button = Button::new(RichText::new(tag).size(13.).color(Color32::WHITE))
             .wrap_mode(TextWrapMode::Extend)
             .corner_radius(4)
-            .fill(if active { RED } else { Color32::from_gray(79) });
+            .fill(if active { RED } else { CARD3 });
         if ui
             .place(at(4., h - 62. + j as f32 * 28., 33., 24.), button)
             .on_hover_text(hint)
@@ -181,10 +182,13 @@ fn channel(ui: &mut Ui, r: Rect, i: usize, b: &mut PeqBand, sel: &mut Option<usi
 impl StudioApp {
     pub fn editor(&mut self, ui: &mut Ui) {
         let mut count_changed = false;
+        self.history.begin(&self.bands, self.bands_dirty);
+        let mut before = self.bands.clone();
+        let narrow = ui.available_width() < 920.;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.;
+            ui.spacing_mut().item_spacing.x = 7.;
             ui.spacing_mut().button_padding = vec2(8., 4.);
-            ui.label(title("均衡器"));
+            ui.label(label("槽位"));
             egui::ComboBox::from_id_salt("custom-slot")
                 .width(136.)
                 .truncate()
@@ -231,13 +235,13 @@ impl StudioApp {
                 count_changed = true;
             }
             if self.bands_dirty {
-                ui.colored_label(AMBER, "未保存");
+                chip(ui, "未保存", AMBER);
             }
             if ui.button("重读").clicked() {
                 self.pending = Some(Action::Read)
             }
             if ui
-                .add_enabled(self.can_save_k17(), primary_button("保存"))
+                .add_enabled(self.can_save_k17(), primary_button("保存到设备"))
                 .on_hover_text("写入自定义槽并回读，未使用段归零；频率、增益、Q 按设备档位量化")
                 .on_disabled_hover_text("仅在成功回读自定义槽且草稿已编辑时可写入")
                 .clicked()
@@ -253,6 +257,26 @@ impl StudioApp {
                 self.bands_dirty = true;
                 self.selected_band = None;
             }
+            if !self.bands.is_empty() {
+                if narrow || ui.available_size_before_wrap().x < 292. {
+                    ui.end_row();
+                    ui.label(label("草稿对比"));
+                } else {
+                    ui.add_space((ui.available_size_before_wrap().x - 287.).max(0.));
+                }
+                ui.allocate_ui_with_layout(
+                    vec2(272., 30.),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        if self.history.toolbar(ui, &mut self.bands) {
+                            self.selected_band = None;
+                            self.drag_band = None;
+                            self.bands_dirty = self.history.dirty(&self.bands);
+                            before.clone_from(&self.bands);
+                        }
+                    },
+                );
+            }
         });
         if self.bands.is_empty() {
             ui.label("可读取设备，或在不连接 K17 的情况下编辑本地草稿。");
@@ -263,11 +287,15 @@ impl StudioApp {
             }
             return;
         }
-        ui.add_space(8.);
-        // Inside the vertically scrolling page the layout height may be unbounded.
-        let available = ui.available_height().min(ui.clip_rect().height());
-        let graph = (available * 0.44).clamp(190., 380.);
-        let h = (available - graph - 78.).clamp(260., 340.);
+        // Size relative to the visible viewport even when the parent scrolls.
+        let available = ui.clip_rect().height();
+        let graph = if self.history.expanded {
+            (available - 128.).max(300.)
+        } else {
+            (available * if narrow { 0.36 } else { 0.43 }).clamp(185., 382.)
+        };
+        let h = (available - graph - 146.).clamp(258., 340.);
+        let reference = self.history.reference(&self.bands);
         let action = eq_curve::draw_plot(
             ui,
             &mut self.bands,
@@ -276,10 +304,22 @@ impl StudioApp {
             0.,
             graph,
             true,
+            reference,
         );
         self.bands_dirty |= action.edited;
         let jump = action.activated.is_some() || count_changed;
-        ui.add_space(12.);
+        if crate::draft::analysis_bar(
+            ui,
+            &self.bands,
+            self.history
+                .reference(&self.bands)
+                .map(|_| self.history.side()),
+        ) {
+            self.set_toast(
+                "已复制 Equalizer APO 配置，含建议前级",
+                crate::app::ToastKind::Ok,
+            );
+        }
         ui.push_id("k17-draft", |ui| {
             channels(
                 ui,
@@ -290,6 +330,12 @@ impl StudioApp {
                 jump,
             )
         });
+        self.history
+            .record(&before, &self.bands, ui.input(|i| i.pointer.primary_down()));
+        if before != self.bands {
+            self.bands_dirty = self.history.dirty(&self.bands);
+            ui.ctx().request_repaint();
+        }
         if !self.online || !(7..=16).contains(&self.peq_pre) {
             ui.label(label("写入前请连接并读回自定义槽。"));
         }
@@ -307,7 +353,7 @@ pub(crate) fn channels(
         ui.spacing_mut().button_padding = vec2(3., 2.);
         ui.spacing_mut().interact_size = vec2(26., 23.);
         ui.spacing_mut().scroll.floating = false;
-        ui.spacing_mut().scroll.bar_width = 14.;
+        ui.spacing_mut().scroll.bar_width = 9.;
         ui.spacing_mut().scroll.handle_min_length = 36.;
         ui.spacing_mut().scroll.foreground_color = true;
         let (labels, _) = ui.allocate_exact_size(vec2(68., h), Sense::hover());
@@ -317,12 +363,8 @@ pub(crate) fn channels(
         {
             let top = labels.bottom() - (4 - j) as f32 * ROW - if j == 0 { 32. } else { 0. };
             let area = Rect::from_min_size(pos2(labels.left(), top), vec2(66., 28.));
-            ui.painter().rect_stroke(
-                area,
-                3,
-                Stroke::new(1., Color32::from_gray(84)),
-                StrokeKind::Inside,
-            );
+            ui.painter()
+                .rect_stroke(area, 3, Stroke::new(1., LINE), StrokeKind::Inside);
             ui.painter().text(
                 area.center(),
                 Align2::CENTER_CENTER,

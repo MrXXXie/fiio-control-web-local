@@ -2,7 +2,7 @@ use crate::{
     app::{Page, StudioApp, ToastKind},
     theme::*,
 };
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use fiio_control_rs::{k17::K17, transport::serial::SerialTransport};
 #[derive(Clone, Copy)]
 pub enum Action {
@@ -84,13 +84,25 @@ impl StudioApp {
                             a.counts[i as usize] = bands.len()
                         }
                     }
-                    if !matches!(action, Action::Select(_)) || !a.bands_dirty {
+                    if matches!(action, Action::Select(_))
+                        && (a.bands_dirty || a.history.reference(&a.bands).is_some())
+                    {
+                        // The previous slot's clean snapshot is no longer a device baseline.
+                        a.history.rebase(&actual);
+                        a.bands_dirty = a.history.dirty(&a.bands);
+                    } else {
                         a.bands = actual;
+
                         if (7..=16).contains(&slot) {
                             let n = a.counts[(slot - 7) as usize].clamp(1, 31);
                             if a.bands[n..].iter().all(|b| b.gain == 0.) {
                                 a.bands.truncate(n)
                             }
+                        }
+                        if matches!(action, Action::Save) {
+                            a.history.rebase(&a.bands);
+                        } else {
+                            a.history = Default::default();
                         }
                         a.bands_dirty = false;
                         a.selected_band = None;
@@ -183,10 +195,13 @@ impl StudioApp {
                 "直接修改名称，关闭时自动保存。设备屏幕仍使用原槽号。",
             ));
             for i in 0..10 {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{:02}", i + 1));
-                    let edit =
-                        ui.add(egui::TextEdit::singleline(&mut self.names[i]).char_limit(24));
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.names[i])
+                            .desired_width((ui.available_width() - 405.).clamp(112., 300.))
+                            .char_limit(24),
+                    );
                     if edit.lost_focus()
                         && (self.names[i].trim().is_empty()
                             || self
@@ -200,7 +215,11 @@ impl StudioApp {
                     ui.label(format!("{} 段", self.counts[i]));
                     self.preview_slot(ui, i as u8 + 7);
                     let n = i as u8 + 7;
-                    if ui
+                    if self.online && self.peq_pre == n as u32 {
+                        if ui.add(primary_button("编辑当前")).clicked() {
+                            self.page = Page::Equalizer
+                        }
+                    } else if ui
                         .add_enabled(
                             self.online && self.peq_pre != n as u32,
                             ghost_button("切换到此预设"),
@@ -209,36 +228,59 @@ impl StudioApp {
                     {
                         self.pending = Some(Action::Select(n))
                     }
-                    if self.online
-                        && self.peq_pre == n as u32
-                        && ui.add(primary_button("编辑当前")).clicked()
-                    {
-                        self.page = Page::Equalizer
-                    }
                 });
             }
         });
     }
     pub fn tiles(&mut self, ui: &mut egui::Ui) {
+        use egui_phosphor::regular as icon;
+
         self.selector(ui);
-        ui.add_space(12.);
-        for pair in [
-            [("工作模式", 0x936933), ("本地播放", 0xa45138)],
-            [("均衡器", 0x40653e), ("多媒体服务", 0x8d4044)],
-            [("连接与设置", 0x493879), ("桌面组件", 0x304862)],
-        ] {
-            ui.columns(2, |cols| {
-                for (u, (name, c)) in cols.iter_mut().zip(pair) {
-                    let button = egui::Button::new(
-                        RichText::new(name).size(17.).strong().color(Color32::WHITE),
-                    )
-                    .corner_radius(12)
-                    .fill(Color32::from_rgb(
-                        (c >> 16) as u8,
-                        (c >> 8) as u8,
-                        c as u8,
-                    ));
-                    if u.add_sized([u.available_width(), 72.], button).clicked() {
+        let wide = ui.available_width() >= 810.;
+        let columns = if ui.available_width() >= 600. { 3 } else { 2 };
+        let shortcuts = [
+            (icon::SLIDERS_HORIZONTAL, "工作模式", "输入源与音量"),
+            (icon::PLAY_CIRCLE, "本地播放", "曲目与播放控制"),
+            (icon::DATABASE, "多媒体服务", "网络媒体与存储"),
+            (icon::FADERS, "均衡器", "频响与滤波参数"),
+            (icon::GEAR_SIX, "连接与设置", "串口与操作偏好"),
+            (icon::SQUARES_FOUR, "桌面组件", "置顶迷你控制窗"),
+        ];
+        ui.add_space(if wide { 10. } else { 2. });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(title("快捷操作"));
+            if wide {
+                ui.label(label("局域网控制音量与播放，串口读写均衡器。"));
+            }
+        });
+        for row in shortcuts.chunks(columns) {
+            ui.columns(columns, |cols| {
+                for (u, &(symbol, name, hint)) in cols.iter_mut().zip(row) {
+                    u.spacing_mut().button_padding.x = if wide { 18. } else { 10. };
+                    let mut text = egui::text::LayoutJob::default();
+                    text.append(
+                        name,
+                        0.,
+                        egui::TextFormat::simple(egui::FontId::proportional(15.), TEXT),
+                    );
+                    if wide {
+                        text.append(
+                            &format!("\n{hint}"),
+                            0.,
+                            egui::TextFormat::simple(egui::FontId::proportional(12.5), MUTED),
+                        );
+                    }
+                    let button = egui::Button::new(text)
+                        .left_text(
+                            RichText::new(symbol)
+                                .size(if wide { 25. } else { 21. })
+                                .color(RED2),
+                        )
+                        .right_text(RichText::new(icon::CARET_RIGHT).size(15.).color(DIM))
+                        .corner_radius(11);
+                    let response =
+                        u.add_sized([u.available_width(), if wide { 82. } else { 54. }], button);
+                    if response.on_hover_text(hint).clicked() {
                         match name {
                             "均衡器" => self.page = Page::Equalizer,
                             "连接与设置" => self.page = Page::Settings,
@@ -254,11 +296,7 @@ impl StudioApp {
                     }
                 }
             });
-            ui.add_space(8.);
         }
-        ui.label(label(
-            "工作模式、音量与播放使用局域网连接。串口只负责均衡器。",
-        ));
     }
     fn compact(&mut self, ctx: &egui::Context, on: bool) {
         use egui::ViewportCommand::*;
@@ -306,7 +344,7 @@ impl StudioApp {
                 "将设备均衡器切换到「{}」。音色和响度可能变化。",
                 self.slot(id)
             ),
-            Action::Read => "重新读取设备将替换未保存的草稿。".into(),
+            Action::Read => "重新读取设备将替换 A/B 草稿并清空撤销记录。".into(),
             Action::Save => format!(
                 "覆盖「{}」的 31 段参数，其中 {} 段归零。中断可能仅写入部分频段。",
                 self.slot(self.peq_pre as u8),
@@ -327,7 +365,9 @@ impl StudioApp {
             Action::Control(..) => 5,
         };
         let mut apply = !self.remote.prefs.ask[category]
-            || (matches!(action, Action::Read) && !self.bands_dirty);
+            || (matches!(action, Action::Read)
+                && !self.bands_dirty
+                && self.history.reference(&self.bands).is_none());
         if !apply {
             egui::Modal::new("confirm".into()).show(ctx, |ui| {
                 ui.set_max_width(420.);

@@ -233,6 +233,99 @@ struct Picker {
     hits: Vec<HeadphoneMatch>,
 }
 type Catalog = BTreeMap<String, Vec<Measurement>>;
+
+/// Keep the input and clear action the same width when typing or clearing a query.
+fn search_field(ui: &mut Ui, query: &mut String, hint: &str) -> bool {
+    let width = ui.available_width();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.;
+        ui.spacing_mut().button_padding.x = 5.;
+        let field = ui.add_sized(
+            [(width - 52.).max(80.), 32.],
+            egui::TextEdit::singleline(query)
+                .margin(egui::Margin::symmetric(9, 5))
+                .hint_text(RichText::new(hint).size(14.).color(MUTED)),
+        );
+        if ui
+            .add_enabled(
+                !query.is_empty(),
+                egui::Button::new("清空").min_size(egui::vec2(46., 32.)),
+            )
+            .clicked()
+        {
+            query.clear();
+            field.request_focus();
+        }
+        field.changed()
+    })
+    .inner
+}
+
+fn catalog_modes(ui: &mut Ui, lab: &mut Lab) {
+    let segment_width = ((ui.available_width() - 12.) / 3.).min(106.);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.;
+        egui::Frame::new()
+            .fill(CARD)
+            .stroke(egui::Stroke::new(1., LINE))
+            .corner_radius(11)
+            .inner_margin(3)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    ui.spacing_mut().button_padding = egui::vec2(4., 5.);
+                    for (i, name) in ["耳机模拟", "目标模板", "本地预设"].into_iter().enumerate()
+                    {
+                        let active = i
+                            == if lab.local {
+                                2
+                            } else if lab.imitate {
+                                0
+                            } else {
+                                1
+                            };
+                        let mut tab =
+                            egui::Button::new(RichText::new(name).size(15.).color(if active {
+                                Color32::WHITE
+                            } else {
+                                TEXT2
+                            }))
+                            .selected(active)
+                            .corner_radius(8)
+                            .frame_when_inactive(active);
+                        if active {
+                            tab = tab.fill(RED).stroke(egui::Stroke::NONE);
+                        }
+                        if ui.add_sized([segment_width, 33.], tab).clicked() {
+                            lab.local = i == 2;
+                            lab.imitate = i == 0;
+                        }
+                    }
+                });
+            });
+        ui.label(label(&format!(
+            "{} 款耳机   ·   {} 条测量",
+            lab.entries.len(),
+            crate::matching::count()
+        )));
+        ui.hyperlink_to("飞傲官网", "https://fiiocontrol.fiio.com/equalizer/auto-eq");
+    });
+}
+
+fn curve_heading(ui: &mut Ui, name: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(8., 8.), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4., color);
+    ui.label(RichText::new(name).size(16.).strong().color(TEXT));
+}
+
+fn lab_panel() -> egui::Frame {
+    egui::Frame::new()
+        .fill(CARD)
+        .stroke(egui::Stroke::new(1., LINE))
+        .corner_radius(13)
+        .inner_margin(13)
+}
+
 impl Picker {
     fn show(
         &mut self,
@@ -245,26 +338,12 @@ impl Picker {
     ) -> bool {
         let w = ui.available_width();
         let mut chosen = None;
-        let mut reset = false;
-        ui.horizontal(|ui| {
-            let field = ui.add_sized(
-                [(w - 52.).max(80.), 30.],
-                egui::TextEdit::singleline(&mut self.query).hint_text("型号、品牌或测量来源"),
-            );
-            reset = field.changed();
-            if ui
-                .add_enabled(!self.query.is_empty(), egui::Button::new("清空"))
-                .clicked()
-            {
-                self.query.clear();
-                field.request_focus();
-            }
-        });
+        let reset = search_field(ui, &mut self.query, "型号、品牌或测量来源");
         if self.query.trim().is_empty() {
             egui::ComboBox::from_id_salt("models")
                 .width(w)
                 .truncate()
-                .selected_text(file.unwrap_or(name))
+                .selected_text(RichText::new(file.unwrap_or(name)).color(TEXT).size(14.5))
                 .show_ui(ui, |ui| {
                     let names: Vec<_> = entries.keys().collect();
                     egui::ScrollArea::vertical().max_height(220.).show_rows(
@@ -322,7 +401,9 @@ impl Picker {
                     }
                 }
             });
-            ui.label(label(&format!("当前 · {}", file.unwrap_or(name))));
+            let current = file.unwrap_or(name);
+            ui.add(egui::Label::new(label(&format!("当前 · {current}"))).truncate())
+                .on_hover_text(current);
         }
         let picked = chosen.is_some();
         if let Some(hit) = chosen {
@@ -343,7 +424,11 @@ impl Picker {
             egui::ComboBox::from_id_salt("rig")
                 .width(w)
                 .truncate()
-                .selected_text(format!("{} · {}", source, rig))
+                .selected_text(
+                    RichText::new(format!("{} · {}", source, rig))
+                        .color(TEXT2)
+                        .size(14.),
+                )
                 .show_ui(ui, |ui| {
                     if let Some(ms) = entries.get(name) {
                         for m in ms {
@@ -547,11 +632,12 @@ fn controls(ui: &mut Ui, v: &mut [f64; 14]) {
     ui.spacing_mut().item_spacing = egui::vec2(5., 5.);
     ui.spacing_mut().interact_size = egui::vec2(30., 20.);
     ui.spacing_mut().button_padding = egui::vec2(3., 2.);
-    for j in 0..4 {
-        let n = if j == 3 { 2 } else { 4 };
+    let columns = if ui.available_width() >= 340. { 4 } else { 2 };
+    for j in 0..PARAMS.len().div_ceil(columns) {
+        let n = (PARAMS.len() - j * columns).min(columns);
         ui.columns(n, |cols| {
             for (k, c) in cols.iter_mut().enumerate() {
-                let i = j * 4 + k;
+                let i = j * columns + k;
                 let (key, name, mut min, mut max, step) = PARAMS[i];
                 if i == 12 {
                     max = v[13] - 100.
@@ -761,19 +847,27 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
     };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(6., 4.);
+        ui.spacing_mut().item_spacing = egui::vec2(5., 4.);
+        ui.label(RichText::new("频率响应").size(16.).strong().color(TEXT));
+        ui.add_space(6.);
         for i in 0..5 {
             let active = lab.visible[i];
-            let button = egui::Button::new(RichText::new(names[i]).size(14.).color(if active {
-                palette[i]
-            } else {
-                MUTED
-            }))
-            .fill(if active { alpha(palette[i], 32) } else { CARD });
-            if ui
+            let color = if active { palette[i] } else { MUTED };
+            let button = egui::Button::new(RichText::new(names[i]).size(14.).color(color))
+                .min_size(egui::vec2(42., 28.))
+                .corner_radius(6)
+                .selected(active)
+                .stroke(egui::Stroke::NONE)
+                .fill(if active { alpha(palette[i], 24) } else { CARD2 });
+            let legend = ui
                 .add_enabled(i != 4 || !original.is_empty(), button)
-                .on_disabled_hover_text("请先回读设备预设")
-                .clicked()
-            {
+                .on_hover_text(if active {
+                    "隐藏此曲线"
+                } else {
+                    "显示此曲线"
+                })
+                .on_disabled_hover_text("请先回读设备预设");
+            if legend.clicked() {
                 lab.visible[i] = !active;
             }
         }
@@ -783,15 +877,21 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
         egui::Sense::hover(),
     );
     let p = ui.painter().clone();
-    p.rect_filled(frame, 8, CARD);
+    p.rect_filled(frame, 9, SIDEBAR);
+    p.rect_stroke(
+        frame,
+        9,
+        egui::Stroke::new(1., LINE),
+        egui::StrokeKind::Inside,
+    );
     let r = egui::Rect::from_min_max(
-        frame.min + egui::vec2(46., 18.),
-        frame.max - egui::vec2(23., 29.),
+        frame.min + egui::vec2(54., 12.),
+        frame.max - egui::vec2(22., 29.),
     );
     for db in (-24..=24).step_by(6) {
         let y = r.center().y - db as f32 / 24. * r.height() * 0.47;
         if db == 0 {
-            p.hline(r.x_range(), y, egui::Stroke::new(1., MUTED));
+            p.hline(r.x_range(), y, egui::Stroke::new(1., alpha(MUTED, 145)));
         } else {
             p.extend(egui::Shape::dashed_line(
                 &[egui::pos2(r.left(), y), egui::pos2(r.right(), y)],
@@ -804,8 +904,8 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             egui::pos2(r.left() - 6., y),
             egui::Align2::RIGHT_CENTER,
             format!("{db} dB"),
-            egui::FontId::proportional(12.),
-            TEXT2,
+            egui::FontId::proportional(12.5),
+            if db == 0 { TEXT } else { MUTED },
         );
     }
     for f in [
@@ -818,6 +918,10 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             3.,
             5.,
         ));
+        // Preserve grid density, skip intermediate tick labels before they collide.
+        if r.width() < 330. && matches!(f as i32, 50 | 200 | 500 | 2000 | 5000 | 10000) {
+            continue;
+        }
         p.text(
             egui::pos2(x, r.bottom() + 12.),
             egui::Align2::CENTER_CENTER,
@@ -826,8 +930,8 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             } else {
                 format!("{f}")
             },
-            egui::FontId::proportional(12.),
-            TEXT2,
+            egui::FontId::proportional(12.5),
+            MUTED,
         );
     }
     let source = lab.result_curves.as_ref();
@@ -908,17 +1012,28 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
             continue;
         }
         if points.len() > 1 {
+            let thickness = if i == 3 { 2.4 } else { 1.8 };
             p.with_clip_rect(r).add(egui::Shape::line(
                 points,
-                egui::Stroke::new(1.8, palette[i]),
+                egui::Stroke::new(thickness, palette[i]),
             ));
         }
     }
 
     if let Some(pos) = res.hover_pos().filter(|p| r.contains(*p)) {
         let hz = 20. * 1000_f64.powf(((pos.x - r.left()) / r.width()) as f64);
-        p.vline(pos.x, r.y_range(), egui::Stroke::new(1., TEXT2));
-        let rows = hover_lines(hz, value_at(hz), lab.visible);
+        p.vline(pos.x, r.y_range(), egui::Stroke::new(1., alpha(TEXT2, 160)));
+        let values = value_at(hz);
+        for (i, db) in values.iter().enumerate() {
+            if let Some(db) = db.filter(|v| v.is_finite() && lab.visible[i]) {
+                let pt = egui::pos2(pos.x, r.center().y - db as f32 / 24. * r.height() * 0.47);
+                if r.contains(pt) {
+                    p.circle_filled(pt, 4.6, BG);
+                    p.circle_filled(pt, 3.2, palette[i]);
+                }
+            }
+        }
+        let rows = hover_lines(hz, values, lab.visible);
         let narration = rows
             .iter()
             .map(|(_, s)| s.as_str())
@@ -927,7 +1042,7 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
         res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &narration));
         // Paint immediately instead of relying on native tooltip timing. This is visual
         // only: it does not create an overlapping clickable widget or hide the chart hover.
-        let font = egui::FontId::proportional(12.);
+        let font = egui::FontId::proportional(13.5);
         let max_text = (r.width() - 28.).max(1.);
         let text_rows: Vec<_> = rows
             .into_iter()
@@ -971,23 +1086,28 @@ fn plot(ui: &mut Ui, lab: &mut Lab, target: &str, original: &[PeqBand], height: 
     }
 
     if samples > 0 && lab.imitate {
-        ui.label(
-            RichText::new(format!(
-                "频响均方根误差    {:.2} → {:.2} dB",
-                (mse[0] / samples as f64).sqrt(),
-                (mse[1] / samples as f64).sqrt()
-            ))
-            .size(14.)
-            .color(TEXT2),
-        )
-        .on_hover_text("20 Hz 至 20 kHz，按对数频率等距采样。虚线为目标。");
+        let [before, after] = mse.map(|e| (e / samples as f64).sqrt());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label("频响均方根误差"))
+                .on_hover_text("20 Hz 至 20 kHz，对数频率等距采样。数值越小，曲线越接近目标。");
+            ui.label(
+                RichText::new(format!("{before:.2} dB"))
+                    .size(15.)
+                    .color(TEXT2),
+            );
+            ui.label(label("→"));
+            ui.label(
+                RichText::new(format!("{after:.2} dB"))
+                    .size(17.)
+                    .strong()
+                    .color(if after <= before { GREEN } else { AMBER }),
+            );
+            ui.label(label("虚线为目标"));
+        });
+    } else if source.is_none() && !lab.imitate {
+        ui.label(label("当前为参考曲线。计算后可对比原始频响和均衡效果。"));
     } else if original.is_empty() {
-        ui.label(label("设备曲线等待串口回读"));
-    }
-    if source.is_none() && !lab.imitate {
-        ui.label(label(
-            "当前仅预览参考数据；运行自动 EQ 后显示生成的 PEQ 及其均衡后曲线。",
-        ));
+        ui.label(label("移动鼠标查看频响值，串口回读后可叠加设备曲线。"));
     }
 }
 
@@ -1102,29 +1222,32 @@ impl StudioApp {
             ui.set_width(ui.available_width());
             ui.label(title("操作确认"));
             ui.label(label(
-                "勾选时弹窗确认。关闭提示不影响设备校验、音量限制与回读。",
+                "勾选后，操作前会询问。仅控制应用内确认，不影响 Windows 安全提示。",
             ));
             ui.add_space(8.);
-            egui::Grid::new("confirm-prefs")
-                .spacing([22., 8.])
-                .show(ui, |ui| {
-                    for (i, n) in [
-                        "工作模式切换",
-                        "切换均衡器",
-                        "重读覆盖草稿",
-                        "保存 EQ 参数",
-                        "重置预设",
-                        "SC 设备设置",
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        ui.checkbox(&mut p.ask[i], *n);
-                        if i % 3 == 2 {
-                            ui.end_row()
-                        }
+            let labels = [
+                "工作模式切换",
+                "切换均衡器",
+                "重读覆盖草稿",
+                "保存 EQ 参数",
+                "重置预设",
+                "SC 设备设置",
+            ];
+            let columns = if ui.available_width() >= 510. {
+                3
+            } else if ui.available_width() >= 330. {
+                2
+            } else {
+                1
+            };
+            for (row, items) in labels.chunks(columns).enumerate() {
+                ui.columns(columns, |cells| {
+                    for (i, (cell, n)) in cells.iter_mut().zip(items).enumerate() {
+                        cell.checkbox(&mut p.ask[row * columns + i], *n);
                     }
                 });
+            }
+            ui.add_space(4.);
             ui.horizontal_wrapped(|ui| {
                 if ui.button("全部开启").clicked() {
                     p.ask.fill(true)
@@ -1188,31 +1311,16 @@ impl StudioApp {
             ui.label(label("正在计算，完成后可搜索或选择新型号。"));
         }
         ui.add_enabled_ui(!self.ae_busy, |ui| {
-            ui.horizontal_wrapped(|ui|{
-                for (i,name) in ["耳机模拟","目标模板","本地预设"].iter().enumerate(){
-                    let active=if lab.local{2}else if lab.imitate{0}else{1};
-                    if ui.add_sized([98.,34.],egui::Button::selectable(i==active,RichText::new(*name).size(15.))).clicked(){
-                        lab.local=i==2;lab.imitate=i==0;
-                    }
-                }
-                ui.label(label(&format!("{} 款耳机  ·  {} 条测量",lab.entries.len(),crate::matching::count())));
-                ui.hyperlink_to("官网","https://fiiocontrol.fiio.com/equalizer/auto-eq");
-            });
-            ui.add_space(9.);
+            catalog_modes(ui, lab);
+            ui.add_space(3.);
             if lab.local {
                 if !lab.loaded {
                     lab.load(&self.remote.prefs.folder)
                 }
 
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut lab.filter)
-                            .hint_text("搜索耳机型号、来源或品牌")
-                            .desired_width(ui.available_width().min(320.)),
-                    );
-                    if ui.add_enabled(!lab.filter.is_empty(), egui::Button::new("清空")).clicked() {
-                        lab.filter.clear();
-                    }
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width().min(460.));
+                    search_field(ui, &mut lab.filter, "搜索耳机型号、来源或品牌");
                 });
                 if lab.library.is_empty() {
                     ui.label("未找到兼容 TSV 文件，请在设置中指定本地 EQ 目录。");
@@ -1240,15 +1348,15 @@ impl StudioApp {
                                 spark(
                                     ui,
                                     &samples(&p.bands),
-                                    145.,
-                                    36.,
+                                    (ui.available_width() * 0.25).clamp(70., 145.),
+                                    40.,
                                     if lab.index == Some(id) { RED2 } else { BLUE },
                                 );
                                 if ui
-                                    .selectable_label(
-                                        lab.index == Some(id),
-                                        format!("{}\n{}", p.name, p.info),
-                                    )
+                                    .add_sized([ui.available_width(), 48.],
+                                        egui::Button::selectable(lab.index == Some(id),
+                                            format!("{}\n{}", p.name, p.info)).truncate())
+                                    .on_hover_text(format!("{}\n{}", p.name, p.info))
                                     .clicked()
                                 {
                                     lab.index = Some(id)
@@ -1276,28 +1384,39 @@ impl StudioApp {
                 return;
             }
             let total = ui.available_width();
-            let w = ((total-18.) / 3.).clamp(270.,410.).min(total*0.49);
-            ui.horizontal_top(|ui| {
+            let stacked = total < 704.;
+            let layout = if stacked {
+                egui::Layout::top_down(egui::Align::Min)
+            } else {
+                egui::Layout::left_to_right(egui::Align::Min)
+            };
+            let left = if stacked { total } else { (total * 0.32).clamp(282., 386.) };
+            let right = if stacked { total } else { total - left - 14. };
+            ui.with_layout(layout, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(14., 12.);
                 ui.allocate_ui_with_layout(
-                    egui::vec2(w, 0.),
+                    egui::vec2(left, 0.),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
+                    |ui| lab_panel().show(ui, |ui| {
+                        let w = left - 28.;
                         ui.set_width(w);
-                        ui.spacing_mut().item_spacing=egui::vec2(7.,7.);
-                        ui.spacing_mut().button_padding=egui::vec2(8.,5.);
+                        ui.spacing_mut().item_spacing = egui::vec2(7., 6.);
+                        ui.spacing_mut().button_padding = egui::vec2(8., 5.);
+                        ui.spacing_mut().interact_size.y = 31.;
                         ui.horizontal_wrapped(|ui|{
-                            ui.label(title(if lab.imitate{"我的耳机"}else{"耳机测量"}));
+                            curve_heading(ui, if lab.imitate { "我的耳机" } else { "耳机测量" }, BLUE);
                             if !lab.imitate&&ui.small_button("导入测量文件…").clicked(){lab.import_file(true);}
                         });
                         let file=if lab.imitate{None}else{lab.file_measurement.as_ref().map(|f|f.name.as_str())};
                         let picked=ui.push_id("from",|ui| lab.picker.show(ui,&lab.entries,&mut self.ae_name,&mut self.ae_source,&mut self.ae_rig,file)).inner;
                         if picked&&!lab.imitate&&lab.file_measurement.take().is_some(){lab.file_revision+=1;}
-                        ui.add_space(6.);
+                        ui.add_space(3.);
+                        ui.separator();
                         if lab.imitate{
                             let to=&mut lab.reference;
-                            ui.horizontal(|ui|{
-                                ui.label(title("模拟另一款耳机"));
-                                if ui.button("互换").clicked(){
+                            ui.horizontal_wrapped(|ui|{
+                                curve_heading(ui, "模拟另一款耳机", GREEN);
+                                if ui.button("互换").on_hover_text("交换两款耳机的型号、来源与测量夹具").clicked(){
                                     std::mem::swap(&mut self.ae_name,&mut to.name);
                                     std::mem::swap(&mut self.ae_source,&mut to.source);
                                     std::mem::swap(&mut self.ae_rig,&mut to.rig);
@@ -1309,9 +1428,10 @@ impl StudioApp {
                             lab.goal_curve.select(&lab.entries,&to.name,&to.source,&to.rig);
                             let valid=self.ae_name!=to.name&&!self.ae_name.is_empty()&&!to.name.is_empty();
                             let online=lab.source_curve.values.is_empty()||lab.goal_curve.values.is_empty();
-                            ui.add_space(6.);
+                            ui.add_space(3.);
+                            ui.separator();
                             ui.horizontal_wrapped(|ui|{
-                                ui.label("PEQ 段数");
+                                ui.label(RichText::new("PEQ 段数").size(14.).color(TEXT2));
                                 ui.add(egui::DragValue::new(&mut to.count).range(1..=31));
                                 if ui.add_enabled(valid,primary_button(if online{"联网获取并模拟"}else{"生成模拟 EQ"})).clicked(){*start=true;}
                             });
@@ -1320,16 +1440,18 @@ impl StudioApp {
                             ui.label(label(if online{"将向 AutoEq 查询缺失的型号、来源与夹具"}else{"离线计算 · 1 kHz 对齐 · 仅拟合频响"}));
                             return;
                         }
-                        ui.horizontal_wrapped(|ui|{ui.label(title("目标曲线")); if ui.small_button("导入目标文件…").on_hover_text("打开本地 CSV 或 TXT；仅发送数值，不发送文件名和路径").clicked(){lab.import_file(false);} });
+                        ui.horizontal_wrapped(|ui|{curve_heading(ui, "目标曲线", GREEN); if ui.small_button("导入目标文件…").on_hover_text("打开本地 CSV 或 TXT；仅发送数值，不发送文件名和路径").clicked(){lab.import_file(false);} });
                         egui::ComboBox::from_id_salt("target-curve")
                             .width(w)
+                            .truncate()
                             .selected_text(lab.file_target.as_ref().map_or(self.ae_target.as_str(),|v|&v.name))
                             .show_ui(ui, |ui| {
                                 for (name, v) in &lab.targets {
                                     ui.horizontal(|ui| {
-                                        let r = spark(ui, v, 74., 28., BLUE);
+                                        let r = spark(ui, v, 74., 28., GREEN);
                                         if ui
-                                            .selectable_label(*name == self.ae_target, name)
+                                            .add(egui::Button::selectable(*name == self.ae_target, name).truncate())
+                                            .on_hover_text(name)
                                             .clicked()
                                             || r.interact(egui::Sense::click()).clicked()
                                         {
@@ -1367,18 +1489,23 @@ impl StudioApp {
                                 .on_hover_text("取消后使用十段图示 EQ");
                         });
                         ui.collapsing("精细调节 · 增益、平滑与过渡频率",|ui|controls(ui,&mut lab.tuning));
-                    },
+                    }),
                 );
-                ui.vertical(|ui| {
-                    ui.set_width((total - w - 12.).max(230.));
-                    plot(
-                        ui,
-                        lab,
-                        &self.ae_target,
-                        if self.online && self.k17 && self.peq_switch {&self.original} else {&[]},
-                        (ui.clip_rect().height()*0.55).clamp(310.,470.),
-                    );
-                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right, 0.),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| lab_panel().show(ui, |ui| {
+                        ui.set_width(right - 28.);
+                        ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+                        plot(
+                            ui,
+                            lab,
+                            &self.ae_target,
+                            if self.online && self.k17 && self.peq_switch { &self.original } else { &[] },
+                            (ui.clip_rect().height() * 0.47).clamp(268., 428.),
+                        );
+                    }),
+                );
             });
         });
         if old_mode
@@ -1425,6 +1552,9 @@ impl StudioApp {
             ui.label("正在计算频响…");
         }
         if let Some(b) = import {
+            if self.k17 {
+                self.history.import(&self.bands, self.bands_dirty, &b);
+            }
             self.bands = b;
             self.bands_dirty = true;
             self.selected_band = None;
@@ -1486,6 +1616,50 @@ mod tests {
         let _ = frame(ctx, app, vec![egui::Event::PointerMoved(pos), event(true)]);
         frame(ctx, app, vec![event(false)])
     }
+    #[test]
+    fn headphone_controls_fit_stacked_and_side_by_side_layouts() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        cc.storage = Some(&MockPrefs);
+        let mut app = StudioApp::new(&cc);
+        app.lab.imitate = true;
+        for width in [390., 703., 704., 960., 1280.] {
+            let mut start = false;
+            let result = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 1300.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.catalog_ui(ui, &mut start),
+            );
+            let tree = result.platform_output.accesskit_update.unwrap();
+            for label in [
+                "耳机模拟",
+                "目标模板",
+                "本地预设",
+                "互换",
+                "生成模拟 EQ",
+                "模拟目标",
+            ] {
+                let bounds = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(label))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap_or_else(|| panic!("missing {label} at {width}"));
+                assert!(
+                    bounds.x0 >= 0. && bounds.x1 <= width as f64 + 1.,
+                    "{label} at {width}: {bounds:?}"
+                );
+            }
+            assert!(!start && app.lab.due.is_none() && app.pending.is_none());
+        }
+    }
+
     #[test]
     fn visible_headphone_search_accepts_keyboard_and_selects_exact_public_model() {
         let ctx = egui::Context::default();

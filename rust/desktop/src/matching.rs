@@ -114,9 +114,7 @@ pub fn fit(raw: Vec<f64>, target: Vec<f64>, count: usize) -> Result<AutoEqRespon
     }
     bands.sort_by(|a, b| a.frequency.total_cmp(&b.frequency));
     let peq = grid(&bands);
-    let peak = (0..1024)
-        .map(|i| response_db(&bands, 0., 20. * 1000_f64.powf(i as f64 / 1023.)))
-        .fold(0., f64::max);
+    let peak = crate::eq_curve::peak_analysis(&bands).ok_or("无法估算拟合曲线前级")?;
     let filters = bands
         .iter()
         .map(|b| AutoEqFilter {
@@ -131,7 +129,7 @@ pub fn fit(raw: Vec<f64>, target: Vec<f64>, count: usize) -> Result<AutoEqRespon
         parametric_eq: ParametricEqResponse {
             filters,
             fs: 48000,
-            preamp: -(peak * 10.).ceil() / 10.,
+            preamp: peak.preamp_db,
         },
     })
 }

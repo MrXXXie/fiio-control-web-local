@@ -52,16 +52,8 @@ pub struct Toast {
     pub at: Instant,
 }
 
-#[derive(Clone, Copy)]
-pub enum NavIcon {
-    Dashboard,
-    Equalizer,
-    Presets,
-    AutoEq,
-    Settings,
-}
-
 use crate::desk::Action;
+use egui_phosphor::regular as icons;
 use fiio_control_rs::k17;
 type Prefs = (
     Page,
@@ -111,6 +103,7 @@ pub struct StudioApp {
     pub selected_band: Option<usize>,
     pub drag_band: Option<usize>,
     pub bands_dirty: bool,
+    pub history: crate::draft::History,
 
     pub presets: Vec<u16>,
     pub preset_id: Option<u16>,
@@ -187,6 +180,7 @@ impl StudioApp {
             selected_band: None,
             drag_band: None,
             bands_dirty: false,
+            history: Default::default(),
             presets: Vec::new(),
             preset_id: None,
             preset_master: 0.0,
@@ -271,6 +265,7 @@ impl StudioApp {
         }
         if cfg!(feature = "review") && std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
             app.bands = (0..31).map(k17::flat).collect();
+            app.history.begin(&app.bands, false);
             app.bands[4].gain = 3.;
             app.bands[15].gain = -3.;
             app.bands[25].gain = 2.;
@@ -407,6 +402,7 @@ impl StudioApp {
             );
             self.online = false;
             self.bands_dirty = false;
+            self.history = Default::default();
             self.peq_pre = 17;
             self.peq_switch = false;
             self.target = 17;
@@ -739,6 +735,9 @@ impl StudioApp {
             self.set_toast("设备段数不匹配", ToastKind::Error);
             return;
         }
+        if self.k17 {
+            self.history.import(&self.bands, self.bands_dirty, &bands);
+        }
         self.bands = bands;
         self.bands_dirty = true;
         self.page = Page::Equalizer;
@@ -761,57 +760,64 @@ impl StudioApp {
         });
     }
     fn sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        // Brand
+        ui.add_space(4.);
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(11), RED);
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(40.), Sense::hover());
+            ui.painter().rect_filled(rect, 11, RED);
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                "F",
-                FontId::proportional(23.0),
+                icons::WAVEFORM,
+                FontId::proportional(26.),
                 Color32::WHITE,
             );
-            ui.add_space(2.0);
             ui.vertical(|ui| {
-                ui.add_space(2.0);
-                ui.label(RichText::new("FIIO").size(17.0).strong().color(TEXT));
-                ui.label(RichText::new("CONTROL STUDIO").size(9.0).color(MUTED));
+                ui.spacing_mut().item_spacing.y = 0.;
+                ui.label(RichText::new("FIIO").size(19.).strong().color(TEXT));
+                ui.label(RichText::new("Control Studio").size(13.).color(MUTED));
             });
         });
-        ui.add_space(22.0);
-        ui.label(RichText::new("导航").size(10.5).color(DIM));
-        ui.add_space(4.0);
-
-        let items: [(Page, NavIcon, &str); 6] = [
-            (Page::Dashboard, NavIcon::Dashboard, "设备总览"),
-            (Page::Remote, NavIcon::Dashboard, "工作模式与播放"),
-            (Page::Equalizer, NavIcon::Equalizer, "均衡器 PEQ"),
-            (Page::Presets, NavIcon::Presets, "预设管理"),
-            (Page::AutoEq, NavIcon::AutoEq, "AutoEQ 调音"),
-            (Page::Settings, NavIcon::Settings, "连接与设置"),
+        ui.add_space(16.);
+        let items = [
+            (Page::Dashboard, icons::GRID_FOUR, "设备总览"),
+            (Page::Remote, icons::PLAY_CIRCLE, "模式与播放"),
+            (Page::Equalizer, icons::FADERS, "均衡器 PEQ"),
+            (Page::Presets, icons::STACK, "预设管理"),
+            (Page::AutoEq, icons::HEADPHONES, "AutoEQ 调音"),
+            (Page::Settings, icons::GEAR_SIX, "连接与设置"),
         ];
         for (page, icon, label) in items {
+            if page == Page::Dashboard || page == Page::Equalizer || page == Page::Settings {
+                if page != Page::Dashboard {
+                    ui.add_space(6.);
+                }
+                {
+                    ui.label(
+                        RichText::new(match page {
+                            Page::Dashboard => "设备",
+                            Page::Equalizer => "声音",
+                            _ => "系统",
+                        })
+                        .size(12.)
+                        .color(DIM),
+                    );
+                }
+            }
             if nav_item(ui, label, icon, self.page == page).clicked() {
                 self.page = page;
             }
         }
 
         // Bottom device card
-        let avail = ui.available_height();
-        if avail > 168.0 {
-            ui.add_space(avail - 168.0);
-        } else {
-            ui.add_space(12.0);
-        }
-        ui.label(RichText::new("当前设备").size(10.5).color(DIM));
-        ui.add_space(4.0);
+        ui.add_space((ui.clip_rect().bottom() - ui.cursor().top() - 155.).max(3.));
         let mut do_reconnect = false;
-        card_soft().show(ui, |ui| {
+        card_soft().inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 5.;
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (color, text) = if self.online {
+                let (color, text) = if self.backend == BackendKind::Mock {
+                    (AMBER, "模拟设备")
+                } else if self.online {
                     match self.backend {
                         BackendKind::Real => (
                             GREEN,
@@ -833,7 +839,19 @@ impl StudioApp {
             ui.add_space(2.0);
             ui.label(RichText::new(&self.product).size(14.5).strong().color(TEXT));
             ui.add_space(1.0);
-            ui.label(RichText::new(&self.transport_desc).size(10.5).color(MUTED));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if self.backend == BackendKind::Mock {
+                        "离线预览"
+                    } else {
+                        &self.transport_desc
+                    })
+                    .size(12.)
+                    .color(MUTED),
+                )
+                .truncate(),
+            )
+            .on_hover_text(&self.transport_desc);
             ui.add_space(8.0);
             if ui
                 .add_sized(
@@ -855,26 +873,14 @@ impl StudioApp {
     }
 
     fn main_area(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // Background glow
         let rect = ui.max_rect();
         self.wallpaper.draw(ui, rect);
-        ui.painter().circle_filled(
-            Pos2::new(rect.right() - 90.0, rect.top() - 60.0),
-            300.0,
-            Color32::from_rgba_unmultiplied(219, 25, 63, 16),
-        );
-        ui.painter().circle_filled(
-            Pos2::new(rect.right() - 20.0, rect.top() + 260.0),
-            220.0,
-            Color32::from_rgba_unmultiplied(99, 140, 255, 10),
-        );
-
         let (title, subtitle) = match self.page {
             Page::Remote => ("网络遥控", "电脑通过局域网直连 K17 · PEQ 使用独立串口"),
-            Page::Dashboard => ("设备总览", "FIIO 设备状态、核心参数与快捷控制"),
+            Page::Dashboard => ("设备总览", "查看连接状态，管理声音与播放"),
             Page::Equalizer if self.k17 => (
                 "自定义 EQ",
-                "点击频点定位频段，拖动调节频率与增益。保存后写入设备。",
+                "拖动频点调节频率与增益，悬停滚轮调 Q。仅保存时写入。",
             ),
             Page::Equalizer => ("均衡器 PEQ", "拖动频点编辑草稿，确认后写入"),
             Page::Presets => ("预设管理", "选择均衡器，管理设备预设"),
@@ -882,7 +888,6 @@ impl StudioApp {
             Page::Settings => ("连接与设置", "传输方式、串口参数与关于信息"),
         };
 
-        ui.add_space(8.0);
         let mut do_refresh = false;
         // Reserve action space by measured chip width; don't let a long subtitle
         // (or the status row) push refresh outside the window at higher DPI.
@@ -921,12 +926,15 @@ impl StudioApp {
                 chip(ui, &firmware, TEXT2);
             }
             chip(ui, status_text, status_color);
-            if ui.add(ghost_button("刷新")).clicked() {
+            if ui
+                .add(ghost_button(&format!("{}  刷新", icons::ARROWS_CLOCKWISE)))
+                .clicked()
+            {
                 do_refresh = true;
             }
         };
         let available = ui.available_width();
-        if available - action_w < 450. {
+        if available - action_w < 360. {
             title_block(ui);
             ui.horizontal_wrapped(&mut actions);
         } else {
@@ -950,9 +958,8 @@ impl StudioApp {
                 self.refresh_all();
             }
         }
-        ui.add_space(6.0);
         h_line(ui);
-        ui.add_space(10.0);
+        ui.add_space(3.);
 
         egui::ScrollArea::vertical()
             .id_salt(format!("page-{}", self.page as u8))
@@ -1090,9 +1097,9 @@ impl eframe::App for StudioApp {
 
         egui::Panel::left("sidebar")
             .exact_size(if ctx.content_rect().width() < 1150. {
-                188.
+                170.
             } else {
-                216.
+                200.
             })
             .resizable(false)
             .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin {
@@ -1101,7 +1108,12 @@ impl eframe::App for StudioApp {
                 top: 16,
                 bottom: 14,
             }))
-            .show(ui, |ui| self.sidebar(ui));
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("nav-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.sidebar(ui));
+            });
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(BG).inner_margin(Margin {
@@ -1114,9 +1126,9 @@ impl eframe::App for StudioApp {
     }
 }
 
-fn nav_item(ui: &mut egui::Ui, label: &str, icon: NavIcon, selected: bool) -> egui::Response {
+fn nav_item(ui: &mut egui::Ui, label: &str, icon: &str, selected: bool) -> egui::Response {
     let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 41.0), Sense::click());
     let painter = ui.painter_at(rect);
     if selected {
         painter.rect_filled(
@@ -1137,74 +1149,19 @@ fn nav_item(ui: &mut egui::Ui, label: &str, icon: NavIcon, selected: bool) -> eg
         );
     }
     let fg = if selected { RED2 } else { MUTED };
-    draw_icon(
-        &painter,
+    painter.text(
+        Pos2::new(rect.left() + 23., rect.center().y),
+        Align2::CENTER_CENTER,
         icon,
-        Pos2::new(rect.left() + 24.0, rect.center().y),
+        FontId::proportional(20.),
         fg,
     );
     painter.text(
         Pos2::new(rect.left() + 44.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(13.5),
+        FontId::proportional(14.5),
         if selected { TEXT } else { TEXT2 },
     );
-    resp
-}
-
-fn draw_icon(painter: &egui::Painter, icon: NavIcon, c: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.7, color);
-    match icon {
-        NavIcon::Dashboard => {
-            for (dx, dy) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
-                let r = Rect::from_min_size(Pos2::new(c.x + dx, c.y + dy), Vec2::new(6.0, 6.0));
-                painter.rect_stroke(r, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
-            }
-        }
-        NavIcon::Equalizer => {
-            let xs = [-5.0f32, 0.0, 5.0];
-            let knobs = [-3.0f32, 3.0, -1.0];
-            for i in 0..3 {
-                let x = c.x + xs[i];
-                painter.line_segment(
-                    [Pos2::new(x, c.y - 7.0), Pos2::new(x, c.y + 7.0)],
-                    Stroke::new(1.6, color),
-                );
-                painter.circle_filled(Pos2::new(x, c.y + knobs[i]), 2.4, color);
-            }
-        }
-        NavIcon::Presets => {
-            for (i, w) in [(-1.0f32, 13.0f32), (0.0, 10.0), (1.0, 13.0)] {
-                let y = c.y + i * 5.0 - 5.0;
-                let r = Rect::from_min_size(Pos2::new(c.x - 7.0, y - 1.5), Vec2::new(w, 3.0));
-                painter.rect_filled(r, CornerRadius::same(2), color);
-            }
-        }
-        NavIcon::AutoEq => {
-            let pts = vec![
-                Pos2::new(c.x - 8.0, c.y + 4.0),
-                Pos2::new(c.x - 4.0, c.y - 5.0),
-                Pos2::new(c.x, c.y + 2.0),
-                Pos2::new(c.x + 4.0, c.y - 4.0),
-                Pos2::new(c.x + 8.0, c.y + 3.0),
-            ];
-            painter.add(egui::Shape::line(pts, stroke));
-        }
-        NavIcon::Settings => {
-            for i in 0..3 {
-                let y = c.y - 6.0 + i as f32 * 6.0;
-                painter.line_segment(
-                    [Pos2::new(c.x - 8.0, y), Pos2::new(c.x + 8.0, y)],
-                    Stroke::new(1.5, color),
-                );
-                let kx = match i {
-                    0 => -3.0,
-                    1 => 4.0,
-                    _ => 0.0,
-                };
-                painter.circle_filled(Pos2::new(c.x + kx, y), 2.3, color);
-            }
-        }
-    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

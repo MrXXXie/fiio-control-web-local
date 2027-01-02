@@ -4,8 +4,8 @@ use crate::app::{BackendKind, StudioApp, ToastKind, TransportPref};
 use crate::theme::*;
 use crate::{desk::Action, eq_curve};
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, DragValue, FontId, Frame, Layout, Margin, Pos2,
-    Rect, RichText, Sense, Stroke, Vec2,
+    self, Align, Color32, CornerRadius, DragValue, Frame, Layout, Margin, Pos2, Rect, RichText,
+    Sense, Stroke, Vec2,
 };
 use fiio_control_rs::protocol::{FilterType, PeqBand};
 
@@ -216,84 +216,94 @@ fn curve_header(ui: &mut egui::Ui, heading: &str, hint: &str) {
 // Dashboard
 // ---------------------------------------------------------------------------
 
-pub fn dashboard(app: &mut StudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    let _ = ctx;
-    // Hero card
-    card().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            let left_w = (ui.available_width() - 360.0).max(360.0);
-            ui.allocate_ui_with_layout(
-                Vec2::new(left_w, 214.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.add_space(4.0);
-                    let (status_text, status_color) = if !app.online {
-                        ("等待设备响应", AMBER)
-                    } else {
-                        match app.backend {
-                            BackendKind::Real => ("● 已连接 · 真实设备", GREEN),
-                            BackendKind::Mock => ("● 模拟演示 · 无需硬件", AMBER),
-                        }
-                    };
-                    ui.label(RichText::new(status_text).size(11.5).color(status_color));
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(app.product.clone())
-                            .size(34.0)
-                            .strong()
-                            .color(TEXT),
+pub fn dashboard(app: &mut StudioApp, ui: &mut egui::Ui, _ctx: &egui::Context) {
+    let wide = ui.available_width() >= 810.;
+    card()
+        .inner_margin(Margin::symmetric(
+            if wide { 26 } else { 16 },
+            if wide { 22 } else { 12 },
+        ))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let width = ui.available_width();
+            // Keep all shortcuts visible before reserving space for the product image.
+            let photo = if width >= 540. {
+                (width * 0.43).min(width - 330.).min(450.)
+            } else {
+                0.
+            };
+            let text = width - photo - ui.spacing().item_spacing.x;
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(text, 0.),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(text);
+                        ui.spacing_mut().item_spacing.y = if wide { 11. } else { 6. };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(&app.product)
+                                    .size(if wide { 34. } else { 26. })
+                                    .strong()
+                                    .color(TEXT),
+                            );
+                            if app.k17 {
+                                chip(ui, "1–31 段 PEQ", RED2);
+                            } else {
+                                chip(ui, &format!("{} 段 PEQ", app.peq_count), RED2);
+                                chip(ui, &format!("固件 {}", app.firmware), TEXT2);
+                            }
+                            if let Some(v) = app.vol_max {
+                                chip(ui, &format!("最大音量 {v}"), TEXT2);
+                            }
+                        });
+                        let (status, color) = match app.backend {
+                            BackendKind::Mock => ("模拟预览", AMBER),
+                            _ if app.busy.is_some() => ("读取中", AMBER),
+                            _ if !app.online => ("等待响应", AMBER),
+                            _ if app.k17 => ("串口已连接", GREEN),
+                            _ => ("已连接", GREEN),
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.;
+                            let (dot, _) =
+                                ui.allocate_exact_size(egui::vec2(8., 8.), Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 3.5, color);
+                            ui.label(RichText::new(status).size(13.5).color(color));
+                            if app.backend != BackendKind::Mock {
+                                ui.label(label(&app.transport_desc));
+                            }
+                            if app.bands_dirty {
+                                ui.label(label(&format!("·  {} 段草稿未保存", app.bands.len())));
+                            }
+                        });
+                        ui.add_space(if wide { 10. } else { 4. });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.;
+                            if ui.add(primary_button("编辑均衡器")).clicked() {
+                                app.page = crate::app::Page::Equalizer;
+                            }
+                            if ui.add(ghost_button("AutoEQ 调音")).clicked() {
+                                app.page = crate::app::Page::AutoEq;
+                            }
+                            if ui.add(ghost_button("预设管理")).clicked() {
+                                app.page = crate::app::Page::Presets;
+                            }
+                        });
+                    },
+                );
+                if photo > 0. {
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(photo, (photo * 0.4).min(170.)),
+                        Sense::hover(),
                     );
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(app.transport_desc.clone())
-                            .size(12.5)
-                            .color(MUTED),
-                    );
-                    ui.add_space(14.0);
-                    ui.horizontal(|ui| {
-                        if !app.k17 {
-                            chip(ui, &format!("固件 {}", app.firmware), TEXT2);
-                        }
-                        chip(ui, &format!("{} 段 PEQ", app.peq_count), RED2);
-                        if let Some(v) = app.vol_max {
-                            chip(ui, &format!("最大音量 {v}"), BLUE);
-                        }
-                    });
-                    ui.add_space(16.0);
-                    ui.horizontal(|ui| {
-                        if ui.add(primary_button("打开均衡器")).clicked() {
-                            app.page = crate::app::Page::Equalizer;
-                        }
-                        if ui.add(ghost_button("自动补偿 · AutoEQ")).clicked() {
-                            app.page = crate::app::Page::AutoEq;
-                        }
-                        if ui.add(ghost_button("预设管理")).clicked() {
-                            app.page = crate::app::Page::Presets;
-                        }
-                    });
-                },
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(360.0, 214.0), Sense::hover());
-                if let Some(tex) = &app.tex_k17 {
-                    draw_texture_fit(&ui.painter_at(rect), tex, rect.shrink(14.0));
-                } else if let Some(tex) = &app.tex_k17_r2r {
-                    draw_texture_fit(&ui.painter_at(rect), tex, rect.shrink(14.0));
-                } else {
-                    ui.painter().text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        "FIIO",
-                        FontId::proportional(40.0),
-                        alpha(TEXT, 30),
-                    );
+                    if let Some(tex) = app.tex_k17.as_ref().or(app.tex_k17_r2r.as_ref()) {
+                        draw_texture_fit(&ui.painter_at(rect), tex, rect);
+                    }
                 }
             });
         });
-    });
-
-    ui.add_space(14.0);
+    ui.add_space(if wide { 6. } else { 2. });
 
     if app.k17 {
         app.tiles(ui);
@@ -998,9 +1008,7 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui) {
                 "官方自定义 PEQ",
                 "https://fiiocontrol.fiio.com/equalizer/custom",
             );
-            ui.label(label(
-                "旧版仍可从原快捷方式单独打开；此版本不启动旧控制台。",
-            ));
+            ui.label(label("通过串口编辑 PEQ，固件升级需在设备上操作。"));
             ui.hyperlink_to(
                 "K17 手动升级说明",
                 "https://www.fiio.com/newsinfo/998780.html",
@@ -1096,7 +1104,7 @@ pub fn settings(app: &mut StudioApp, ui: &mut egui::Ui) {
                 "协议引擎",
                 "K17 Restmoment 串口 · SC / Gigawit HID · PEQ V1/V2",
             ),
-            ("图形界面", "eframe / egui 0.35 · 自绘 FIIO 深色主题"),
+            ("图形界面", "egui 0.35 · Phosphor Icons · 深色主题"),
             (
                 "设备传输",
                 "Windows HID（SetupAPI + hid.dll）· 串口（serialport）· 模拟器",

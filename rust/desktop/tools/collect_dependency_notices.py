@@ -54,7 +54,8 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=3) as e:
         entries.append((p["name"],p["version"],p.get("license"),refs))
         if not refs:unresolved.append((p["name"],p.get("license"),p.get("repository")))
 if unresolved:raise RuntimeError(f'Missing license texts: {unresolved}')
-out=io.StringIO(); print("Windows x64 third-party license notices — FiiO Control Studio 2.4.0\n",file=out)
+out=io.StringIO(); print("Windows x64 third-party license notices — FiiO Control Studio 2.5.0\n",file=out)
+print("Phosphor Icons — https://github.com/phosphor-icons/web\n"+(Path(__file__).parent.parent/"licenses/Phosphor-MIT.txt").read_text(encoding="utf8"),file=out)
 print("AutoEq data — https://github.com/jaakkopasanen/AutoEq, commit 7ae0f56d53074872b028649617a22bbb4232feb7.\n"+(Path(__file__).parent.parent/"licenses/AutoEq-MIT.txt").read_text(encoding='utf-8-sig')+"\n",file=out)
 print("Component, version, declared license expression and included original notice texts; identical texts are deduplicated by SHA-256. License choices in metadata do not supersede their full original terms.\nContains unmodified original code from MPL-2.0 dependencies. Their matching sources are available at https://crates.io/crates/<crate>/<version> .\n",file=out)
 for n,v,l,r in sorted(entries):

@@ -6,10 +6,10 @@ param(
 $ErrorActionPreference='Stop'
 $exePath=(Resolve-Path -LiteralPath $Exe).Path
 $version=(Get-Item -LiteralPath $exePath).VersionInfo.FileVersion
-if($version -notin @('2.4.0','2.4.0.0')){throw "Expected version 2.4.0, got $version"}
+if($version -notin @('2.5.0','2.5.0.0')){throw "Expected version 2.5.0, got $version"}
 $output=[IO.Path]::GetFullPath($OutputDirectory)
-$folder=Join-Path $output 'Studio-2.4.0'
-$zip=Join-Path $output 'FIIO-Control-Studio-2.4.0-win-x64.zip'
+$folder=Join-Path $output 'Studio-2.5.0'
+$zip=Join-Path $output 'FIIO-Control-Studio-2.5.0-win-x64.zip'
 if((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $zip)){throw 'Refusing to overwrite existing output'}
 $desktop=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $repo=(Resolve-Path -LiteralPath (Join-Path $desktop '..\..')).Path
@@ -20,7 +20,7 @@ foreach($f in 'Setup.ps1','Install.bat','Uninstall.bat'){Copy-Item -LiteralPath 
 # Place original notices in the installed README payload, covered by the checksum manifest and the ZIP digest.
 $projectReadme=[IO.File]::ReadAllText((Join-Path $repo 'README.md'))
 # Offline ZIP does not contain repository docs; do not leave installed README links dangling.
-$sourceDocs='https://github.com/MrXXXie/fiio-control-web-local/blob/v2.4.0/docs/'
+$sourceDocs='https://github.com/MrXXXie/fiio-control-web-local/blob/v2.5.0/docs/'
 $projectReadme=$projectReadme.Replace('](docs/',(']('+$sourceDocs))
 $readme=$projectReadme+[Environment]::NewLine+[Environment]::NewLine+
       [IO.File]::ReadAllText((Join-Path $repo 'LICENSE'))+[Environment]::NewLine+[Environment]::NewLine+

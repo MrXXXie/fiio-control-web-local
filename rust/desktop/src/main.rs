@@ -2,6 +2,7 @@
 mod app;
 mod custom_eq;
 mod desk;
+mod draft;
 mod eq_curve;
 mod matching;
 mod pages;
@@ -47,7 +48,8 @@ fn profile_path() -> Option<PathBuf> {
     }
     let next = eframe::storage_dir(APP_ID)?.join("app.ron");
     for id in [
-        concat!("FIIO Control Studio ", env!("CARGO_PKG_VERSION")),
+        "FIIO Control Studio 2.4.0",
+        "FIIO Control Studio 2.3.1",
         "FIIO Control Studio 2.3.0",
         "FIIO Control Studio 2.2.2",
         "FIIO Control Studio 2.2.1",

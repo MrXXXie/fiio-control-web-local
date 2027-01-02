@@ -1,6 +1,6 @@
 [package]
 name = "fiio-control-studio"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2021"
 description = "FIIO Control Studio - native Rust desktop control center for FiiO devices"
 license = "MIT"
@@ -10,6 +10,7 @@ name = "FIIO-Control-Studio"
 path = "src/main.rs"
 
 [dependencies]
+egui-phosphor = "=0.13.0"
 fiio-control-rs = { path = "../protocol" }
 eframe = { version="=0.35.0", default-features=false, features=["persistence","accesskit","default_fonts"] }
 flate2 = "1.2"
